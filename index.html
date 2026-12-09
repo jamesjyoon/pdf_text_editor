@@ -218,7 +218,9 @@ body.busy #busy{display:flex}
 </script>
 <script>
 'use strict';
-{ const wurl = URL.createObjectURL(new Blob([document.getElementById('pdfWorkerSrc').textContent.replace(/<\\\/script/g, '<' + '/script')], {type:'text/javascript'}));
+{ const wurl = URL.createObjectURL(new Blob([document.getElementById('pdfWorkerSrc').textContent.replace(/<\\\/script/g, '<' + '/script')
+  // show form fields with their own saved look (e.g. USCIS page barcodes) instead of redrawing them as plain text
+  .replace('this._needAppearances=e.needAppearances;', 'this._needAppearances=e.needAppearances&&!(e.dict&&e.dict.has("AP"));')], {type:'text/javascript'}));
   pdfjsLib.GlobalWorkerOptions.workerSrc = wurl;
   try{ pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(wurl); }catch(e){ /* falls back to main-thread parsing */ } }
 
@@ -1804,17 +1806,19 @@ async function save(){
     if (hasFields){ await syncFields(); srcBytes = await S.doc.saveDocument(); }
     if (S.locked){ download(srcBytes); return; }
     const pdf = await PDFDocument.load(srcBytes, {ignoreEncryption:true});
-    // also record ticked checkboxes on the field itself (some forms keep the field and its box separately)
-    if (hasFields) try{
-      const form = pdf.getForm();
-      for (const p of S.pages) for (const bx of p.boxes) if (!bx.radio){
-        const fo = p.objs.find(o => o.type === 'field' && o.ann === bx.id);
-        try{
-          const fld = fo && form.getFieldMaybe(bx.name);
-          if (fld && fld instanceof PDFLib.PDFCheckBox) fo.value ? fld.check() : fld.uncheck();
-        }catch(err){ console.warn('checkbox', bx.name, err); }
-      }
-    }catch(err){ console.warn(err); }
+    // also record ticked checkboxes on the field itself (some forms keep the field and its box separately).
+    // Done directly, not with pdf-lib's form tools: those delete the XFA form data that USCIS forms use for their barcodes.
+    if (hasFields) for (const p of S.pages) for (const bx of p.boxes) if (!bx.radio){
+      try{
+        if (!p.objs.some(o => o.type === 'field' && o.ann === bx.id)) continue;
+        const m = /^(\d+)R(\d*)$/.exec(bx.id); if (!m) continue;
+        const w = pdf.context.lookup(PDFLib.PDFRef.of(+m[1], +(m[2] || 0)));
+        if (!(w instanceof PDFLib.PDFDict)) continue;
+        const parent = w.lookup(PDFLib.PDFName.of('Parent'));
+        const as = w.get(PDFLib.PDFName.of('AS'));
+        if (parent instanceof PDFLib.PDFDict && !w.has(PDFLib.PDFName.of('T')) && as) parent.set(PDFLib.PDFName.of('V'), as);
+      }catch(err){ console.warn('checkbox', bx.name, err); }
+    }
     let custom = null;
     if (S.customFont){ pdf.registerFontkit(fontkit); custom = await pdf.embedFont(S.customFont, {subset:true}); }
     const stdCache = {};
