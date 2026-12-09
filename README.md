@@ -6,27 +6,27 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 
 ## Features
 
-- **Edit a whole page like a word processor** (default *Edit page* mode) — click any text and the whole page becomes editable paragraphs. Text re-wraps as you type, and paragraphs below move down or up when a paragraph grows or shrinks.
-  - `Enter` adds a line and pushes everything below down.
-  - `Alt+Shift+↑ / ↓` (or the ↑ ↓ buttons) moves a paragraph above or below its neighbour, like Microsoft Word.
-  - `Backspace` at the start of a paragraph joins it to the one above; `Delete` at the end joins the next one.
-  - Deleting a paragraph pulls the text below up into its place. *Restore original page* undoes all paragraph edits on a page.
+- **Edit a whole page like a word processor** (default *Edit page* mode) — click any text and the whole page becomes editable paragraphs. Text re-wraps as you type, and everything below moves down or up when a paragraph grows or shrinks.
+  - `Enter` starts a new paragraph; `Shift+Enter` adds a line break inside the paragraph.
+  - `Backspace` at the start of a paragraph joins it to the one above; `Delete` at the end joins the next one. Together with `Enter`, this lets you fix any paragraph the editor split or joined wrongly.
+  - `Alt+Shift+↑ / ↓` (or the ↑ ↓ buttons) moves a paragraph or picture above or below its neighbour, like Microsoft Word.
+  - Deleting a paragraph or picture pulls the content below up into its place. *Restore original page* undoes all paragraph edits on a page.
+- **Mixed formatting is kept** — bold, italic, colored and differently sized words inside a paragraph keep their style. Select words to change their font, size, color, bold (`Ctrl+B`) or italic (`Ctrl+I`); with nothing selected, changes apply to the whole paragraph.
+- **Pictures and drawings move with the text** — images, lines, boxes and other shapes shift along with the paragraphs around them. Underlines and highlight boxes inside a paragraph travel with that paragraph. You can also drag a picture, move it with ↑ ↓, or delete it.
+- **Original text is really removed** on pages edited with *Edit page*, not just covered, so it can't be copied or found by search in the saved file. Rotated or vertical text that can't be edited is kept in place.
+- **Undo / redo** — `Ctrl+Z` and `Ctrl+Y` (or `Ctrl+Shift+Z`) for every change: typing, moving, styling, deleting, restoring.
 - **Edit a single line** (*Edit line* mode) — click one line of text and type. Font style, size and color are matched automatically.
-- **Add new text** anywhere on a page.
-- **Whiteout** — drag a box to cover part of a page.
-- **Formatting** — font (Helvetica, Times, Courier, or your own), size, color, bold, italic and word spacing.
-- **Custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
+- **Add new text** anywhere on a page, and **whiteout** any area.
+- **Word spacing**, and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
 - Move, delete or restore edits; zoom; drag-and-drop to open.
-- Shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+O` open, `Del` delete selection, `Esc` deselect, `P` / `E` / `T` / `W` switch modes.
+- Shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+O` open, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Del` delete selection, `Esc` deselect, `P` / `E` / `T` / `W` switch modes.
 
 ## Limitations
 
-- Edited and whited-out text is **covered, not removed** — the original is still in the file and can be copied or searched. Don't use this for redaction.
-- Only upright, horizontal text can be edited. Scanned (image-only) PDFs have no editable text.
-- In page mode each paragraph gets a single style, so bold or italic words inside a paragraph become plain.
-- Only text moves when paragraphs shift; pictures, lines and table borders stay where they are.
-- Paragraph detection is automatic and works best on ordinary single- or multi-column text.
-- No step-by-step undo; use ↺ (restore original), *Restore original page*, or delete.
+- Edited text is written with the standard PDF fonts (Helvetica, Times, Courier) or a font you load; the PDF's own embedded fonts are not reused, so unusual typefaces will look slightly different.
+- Rotated or vertical text is kept but can't be edited. Scanned (image-only) PDFs have no editable text.
+- In *Edit line* mode, old text is covered rather than removed; use *Edit page* to remove it for real.
+- Very complex drawings (thousands of shapes, such as detailed maps) stay where they are instead of moving with the text.
 
 ## Built with
 
