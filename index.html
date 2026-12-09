@@ -1809,8 +1809,10 @@ async function save(){
       const form = pdf.getForm();
       for (const p of S.pages) for (const bx of p.boxes) if (!bx.radio){
         const fo = p.objs.find(o => o.type === 'field' && o.ann === bx.id);
-        const fld = fo && form.getFieldMaybe(bx.name);
-        if (fld && fld instanceof PDFLib.PDFCheckBox) fo.value ? fld.check() : fld.uncheck();
+        try{
+          const fld = fo && form.getFieldMaybe(bx.name);
+          if (fld && fld instanceof PDFLib.PDFCheckBox) fo.value ? fld.check() : fld.uncheck();
+        }catch(err){ console.warn('checkbox', bx.name, err); }
       }
     }catch(err){ console.warn(err); }
     let custom = null;
@@ -1885,7 +1887,8 @@ async function save(){
             '\n\nClick "Load font…" and choose a .ttf/.otf font that supports them (for example Noto Sans KR for Korean), then save again.');
       return;
     }
-    download(await pdf.save());
+    // keep the form's own field looks (rebuilding them fails on many real forms, e.g. a field with only a "down" look)
+    download(await pdf.save({updateFieldAppearances:false}));
   }catch(err){
     console.error(err);
     alert('Saving failed:\n' + (err && err.message || err));
