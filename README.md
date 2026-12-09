@@ -1,0 +1,23 @@
+# PDF Text Editor
+
+A single-file PDF text editor that runs entirely in your browser. Download `pdf-text-editor.html` and double-click it — no install, no server, and your PDFs never leave your computer. All libraries are bundled inside the file, so it works offline.
+
+## Features
+
+- **Edit existing text** — click any text in the PDF and type. Font style, size and color are matched automatically.
+- **Add new text** anywhere on a page.
+- **Whiteout** — drag a box to cover part of a page.
+- **Formatting** — font (Helvetica, Times, Courier, or your own), size, color, bold, italic and word spacing.
+- **Custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
+- Move, delete or restore edits; zoom; drag-and-drop to open.
+- Shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+O` open, `Del` delete selection, `Esc` deselect, `E` / `T` / `W` switch modes.
+
+## Limitations
+
+- Edited and whited-out text is **covered, not removed** — the original is still in the file and can be copied or searched. Don't use this for redaction.
+- Only upright, horizontal text can be edited. Scanned (image-only) PDFs have no editable text.
+- No step-by-step undo; use ↺ (restore original) or delete.
+
+## Built with
+
+[PDF.js](https://mozilla.github.io/pdf.js/) 3.11.174 (Apache-2.0), [pdf-lib](https://pdf-lib.js.org/) 1.17.1 (MIT) and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) 1.1.1 (MIT), inlined into the HTML file.
