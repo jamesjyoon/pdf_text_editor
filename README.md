@@ -17,7 +17,7 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 - **Undo / redo** — `Ctrl+Z` and `Ctrl+Y` (or `Ctrl+Shift+Z`) for every change: typing, moving, styling, deleting, restoring.
 - **Edit a single line** (*Edit line* mode) — click a line and the whole line becomes editable, keeping its bold/italic/colored words. The old line is deleted from the saved PDF, not just covered.
 - **Add new text** anywhere on a page, and **whiteout** any area.
-- **Word spacing**, **line spacing** (× font size; apply it to the selected paragraph, several paragraphs (Shift/Ctrl+click to select them), the current page or all pages — text below moves to make room), and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
+- **Word spacing**, **line spacing** (× font size; the dropdown next to it applies it to *this paragraph*, *this page* or the *whole document*; Shift/Ctrl+click adds more paragraphs — text below moves to make room), and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
 - Move, delete or restore edits; zoom; drag-and-drop to open.
 - Shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+O` open, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Del` delete selection, `Esc` deselect, `P` / `E` / `T` / `W` switch modes.
 

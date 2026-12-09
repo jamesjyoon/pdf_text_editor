@@ -103,7 +103,7 @@ body.busy #busy{display:flex}
     </select>
     <input id="sizeIn" type="number" min="2" max="300" step="0.5" value="12" title="Font size in pt (applies to selected words, or the whole box)">
     <label class="ws" title="Word spacing (pt): extra space between words. Negative values tighten.">↔<input id="wsIn" type="number" min="-50" max="200" step="0.5" value="0"></label>
-    <label class="ws" title="Line spacing (× font size): 1 = single, 1.5, 2 = double…">↕<input id="lhIn" type="number" min="0.5" max="5" step="0.05" value="1.2"></label><select id="lhScope" title="Apply line spacing to… (Shift+click paragraphs to select several)"><option value="sel">Selected</option><option value="page">This page</option><option value="all">All pages</option></select>
+    <label class="ws" title="Line spacing (× font size): 1 = single, 1.5, 2 = double…">↕<input id="lhIn" type="number" min="0.5" max="5" step="0.05" value="1.2"></label><select id="lhScope" title="Line spacing applies to: the paragraph you clicked (Shift+click to add more paragraphs), the whole page, or the whole document"><option value="sel">This paragraph</option><option value="page">This page</option><option value="all">Whole document</option></select>
     <input id="colorIn" type="color" value="#000000" title="Color (applies to selected words, or the whole box)">
     <button id="boldBtn" class="icon" title="Bold (Ctrl+B)">B</button>
     <button id="italBtn" class="icon" title="Italic (Ctrl+I)"><i>I</i></button>
@@ -679,7 +679,7 @@ function convertItem(p, i, e){
     return c;
   });
   for (const k of ['flow', 'srcs', 'orig', 'w', 'indent']) delete o[k];
-  o.align = 'left'; o.lh = LH;
+  o.align = 'left'; o.lh = LH; o.lineOrig = o.text;
   p.objs.push(o);
   markDirty();
   layoutLayer(p);
@@ -786,6 +786,10 @@ async function convertPage(p){
   try{
     pushUndo();
     await buildGfx(p);
+    for (const o of p.objs.filter(o => o.type === 'text' && !o.flow && o.covers && o.lineOrig != null && o.text === o.lineOrig)){
+      for (const c of o.covers) p.items[c.src].done = false;
+      p.objs = p.objs.filter(x => x !== o);
+    }
     const blocks = buildParagraphs(p);
     p.conv = true;
     await renderCanvas(p);
@@ -862,9 +866,33 @@ function buildParagraphs(p, lineOf){
     for (const pc of L.pieces) if (pc.st){ const k = styleKey(pc.st); count.set(k, (count.get(k) || 0) + pc.text.length); }
     const mainKey = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
     L.fi = L.pieces.find(pc => pc.st && styleKey(pc.st) === mainKey).st;
+    L.allBold = L.pieces.every(pc => !pc.st || pc.st.bold || !pc.text.trim());
   }
   lines.sort((a, b) => a.base - b.base || a.x - b.x);
   if (lineOf != null){ const L = lines.find(l => l.items.some(it => it.i === lineOf)); lines.length = 0; if (L) lines.push(L); }
+
+  // the usual distance between lines of each text size (so 1.5 / double-spaced text still forms paragraphs)
+  const pitchOf = new Map();
+  {
+    const votes = new Map();
+    for (let a = 0; a < lines.length; a++){
+      const A = lines[a];
+      for (let b = a + 1; b < lines.length; b++){
+        const B = lines[b], dy = B.base - A.base;
+        if (dy > 3.2 * A.size) break;
+        if (dy < 0.8 * A.size || Math.abs(B.size - A.size) > 0.15 * A.size || !(B.x < A.r && A.x < B.r)) continue;
+        const k = Math.round(A.size * 2) + ':' + Math.round(dy * 2);
+        votes.set(k, (votes.get(k) || 0) + 1);
+        break;
+      }
+    }
+    for (const [k, n] of votes){
+      const [sz, d] = k.split(':').map(Number);
+      if (n >= 2 && (!pitchOf.has(sz) || pitchOf.get(sz).n < n)) pitchOf.set(sz, {d:d / 2, n});
+    }
+  }
+  const pitchFits = (L, dy) => { const pt = pitchOf.get(Math.round(L.size * 2)); return pt && Math.abs(dy - pt.d) <= 0.12 * pt.d; };
+  const roughWidth = (str, size) => str.length * 0.5 * size;
 
   // 2. lines -> paragraphs
   const paras = [];
@@ -872,13 +900,15 @@ function buildParagraphs(p, lineOf){
     let P = null;
     for (const Q of paras){
       const last = Q.lines[Q.lines.length - 1], dy = L.base - last.base;
-      if (dy < 0.8 * last.size || dy > 1.8 * last.size) continue;
+      if (dy < 0.8 * last.size || (dy > 1.8 * last.size && !pitchFits(last, dy))) continue;
       if (Math.abs(L.size - last.size) > 0.15 * last.size) continue;
-      if (L.fi.bold !== last.fi.bold || L.fi.font !== last.fi.font) continue;
+      if (L.fi.font !== last.fi.font && L.allBold !== last.allBold) continue;
+      if (Q.lines.length === 1 && last.allBold && !L.allBold && last.r < Q.r - 1) continue; // a bold heading line
       if (!(L.x < Q.r && Q.x < L.r)) continue;
       if (Math.abs(L.x - Q.x) > 3 * L.size) continue;
       if (Q.lines.length >= 2 && Math.abs(dy - Q.dy) > 0.2 * Q.dy) continue;
-      if (Q.lines.length >= 2 && last.r < Q.r - 0.2 * (Q.r - Q.x)) continue; // previous line ended a paragraph
+      // previous line ended a paragraph: the first word of this line would have fitted on it
+      if (Q.lines.length >= 2 && last.r + roughWidth(' ' + L.text.split(/\s/)[0], L.size) < Q.r - 0.02 * (Q.r - Q.x)) continue;
       if (BULLET.test(L.text)) continue;
       P = Q; P.dy = P.dy || dy; break;
     }
@@ -891,7 +921,9 @@ function buildParagraphs(p, lineOf){
   const blocks = [];
   for (const P of paras){
     const first = P.lines[0], n = P.lines.length, W = P.r - P.x;
-    const colRight = Math.max(P.r, ...lines.filter(l => Math.abs(l.x - P.x) < 3 * first.size).map(l => l.r));
+    // a paragraph of 3+ lines shows its own column width; shorter ones borrow it from lines that start at the same place
+    const bodyLines = P.lines.slice(0, -1), fullLines = bodyLines.filter(l => l.r >= P.r - 0.15 * W).length;
+    const colRight = n >= 3 && fullLines > bodyLines.length / 2 ? P.r : Math.max(P.r, ...lines.filter(l => Math.abs(l.x - P.x) < 3 * first.size && Math.abs(l.base - first.base) < 15 * first.size).map(l => l.r));
     const base = first.fi;
     const o = {id:S.nextId++, type:'text', flow:true, font:base.font, bold:base.bold, italic:base.italic, color:base.color,
                size:first.size, x:P.x, align:'left', indent:first.x - P.x, lh:n > 1 ? P.dy / first.size : LH, wordSpacing:0};
@@ -1322,7 +1354,19 @@ async function applyLh(v){
   if (scope === 'sel'){
     targets = [...new Set([S.sel, ...(S.multi || [])])].filter(o => o && o.type === 'text' && o.el && o.el.isConnected);
     if (!targets.length){ S.def.lh = v; return; }
-    lhUndo();
+    // a line from Edit line: switch its page to Edit page and use the whole paragraph
+    const lineBoxes = targets.filter(o => !o.flow && o.covers && o.lineOrig != null && o.text === o.lineOrig);
+    if (lineBoxes.length){
+      for (const p of new Set(lineBoxes.map(o => o.page))) if (!p.conv) await convertPage(p);
+      S.lhBurst = Date.now();
+      targets = targets.map(o => {
+        if (!lineBoxes.includes(o)) return o;
+        const src = o.covers[0].src;
+        return o.page.objs.find(b => b.flow && b.srcs && b.srcs.includes(src));
+      }).filter(Boolean);
+      targets = [...new Set(targets)];
+      if (targets.length){ select(targets[0]); for (const t of targets.slice(1)) toggleMulti(t); }
+    } else lhUndo();
   } else {
     if (S.locked){ lockedNote(); return; }
     const pages = scope === 'all' ? S.pages : [S.sel && S.sel.page || pageInView()].filter(Boolean);
