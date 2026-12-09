@@ -45,6 +45,7 @@ body:not(.m-edit):not(.m-page) .ti{pointer-events:none}
 .obj{position:absolute}
 .obj.text{outline:1px dashed transparent;outline-offset:1px}
 .obj.text:hover,.obj.sel{outline:1px dashed var(--accent)}
+.obj.msel{outline:2px solid var(--accent);outline-offset:1px;background:rgba(37,99,235,.06)}
 .obj.text.flow:hover{outline-color:rgba(47,111,237,.45)}
 .obj.text:focus-within{outline:1px solid var(--accent)}
 .obj.text .content{white-space:pre;line-height:1.2;outline:none;min-width:6px;min-height:1em;cursor:text;overflow-wrap:break-word}
@@ -102,7 +103,7 @@ body.busy #busy{display:flex}
     </select>
     <input id="sizeIn" type="number" min="2" max="300" step="0.5" value="12" title="Font size in pt (applies to selected words, or the whole box)">
     <label class="ws" title="Word spacing (pt): extra space between words. Negative values tighten.">↔<input id="wsIn" type="number" min="-50" max="200" step="0.5" value="0"></label>
-    <label class="ws" title="Line spacing (× font size): 1 = single, 1.5, 2 = double…">↕<input id="lhIn" type="number" min="0.5" max="5" step="0.05" value="1.2"></label>
+    <label class="ws" title="Line spacing (× font size): 1 = single, 1.5, 2 = double…">↕<input id="lhIn" type="number" min="0.5" max="5" step="0.05" value="1.2"></label><select id="lhScope" title="Apply line spacing to… (Shift+click paragraphs to select several)"><option value="sel">Selected</option><option value="page">This page</option><option value="all">All pages</option></select>
     <input id="colorIn" type="color" value="#000000" title="Color (applies to selected words, or the whole box)">
     <button id="boldBtn" class="icon" title="Bold (Ctrl+B)">B</button>
     <button id="italBtn" class="icon" title="Italic (Ctrl+I)"><i>I</i></button>
@@ -246,7 +247,7 @@ async function openFile(file){
     const buf = new Uint8Array(await file.arrayBuffer());
     const doc = await pdfjsLib.getDocument({data: buf.slice()}).promise;
     if (S.doc) S.doc.destroy();
-    Object.assign(S, {bytes:buf, doc, libDoc:null, name:file.name.replace(/\.pdf$/i,'') || 'document', pages:[], sel:null, dirty:false, undo:[], redo:[]});
+    Object.assign(S, {bytes:buf, doc, libDoc:null, name:file.name.replace(/\.pdf$/i,'') || 'document', pages:[], sel:null, multi:new Set(), locked:false, dirty:false, undo:[], redo:[]});
     pagesEl.innerHTML = '';
     $('empty').style.display = 'none';
     for (let i = 1; i <= doc.numPages; i++){
@@ -280,11 +281,16 @@ async function openFile(file){
       pagesEl.appendChild(p.el);
       S.pages.push(p);
     }
+    // files with a permissions password can be viewed but not changed here
+    S.locked = false;
+    try{ S.libDoc = await PDFLib.PDFDocument.load(buf, {updateMetadata:false}); }
+    catch(err){ S.libDoc = null; if (/encrypt/i.test(String(err && (err.name + err.message)))) S.locked = true; }
     const first = S.pages[0].vp1;
     S.scale = Math.max(0.3, Math.min(2, (viewer.clientWidth - 48) / first.width));
     await renderAll();
     viewer.scrollTop = 0;
     updateStatus(); syncToolbar();
+    if (S.locked) setTimeout(lockedNote, 50);
   }catch(err){
     console.error(err);
     alert('Could not open this PDF:\n' + (err && err.message || err));
@@ -333,7 +339,7 @@ function layoutLayer(p){
     const d = div('ti');
     Object.assign(d.style, {left:px(it.x - 1), top:px(it.base - it.size * 0.92), width:px(it.w + 2), height:px(it.size * 1.16)});
     d.title = 'Click to edit';
-    d.addEventListener('click', e => S.mode === 'page' ? convertPageAt(p, i, e) : convertItem(p, i, e));
+    d.addEventListener('click', e => S.locked ? lockedNote() : S.mode === 'page' ? convertPageAt(p, i, e) : convertItem(p, i, e));
     p.layer.appendChild(d);
   });
   if (p.conv){
@@ -354,6 +360,7 @@ function layoutLayer(p){
   for (const o of p.objs) if (o.type === 'rect') p.layer.appendChild(makeRectEl(p, o));
   for (const o of p.objs) if (o.type === 'text') p.layer.appendChild(makeTextEl(p, o));
   if (S.sel && S.sel.el) S.sel.el.classList.add('sel');
+  for (const o of S.multi || []) if (o.el) o.el.classList.add('msel');
   if (p.bar) p.bar.remove(), p.bar = null;
   if (p.conv){
     p.bar = div('pagebar');
@@ -427,7 +434,13 @@ function makeTextEl(p, o){
   c.addEventListener('focus', () => select(o));
   c.addEventListener('blur', () => { if (!o.text && !o.covers && !o.flow) setTimeout(() => { if (document.activeElement !== c && !o.text) removeObj(o, true); }, 0); });
   c.addEventListener('keydown', e => textKey(e, o));
-  el.addEventListener('pointerdown', e => { e.stopPropagation(); if (S.sel !== o) select(o); });
+  const multiClick = e => (e.shiftKey || e.ctrlKey || e.metaKey) && S.sel && S.sel !== o && S.sel.type === 'text';
+  el.addEventListener('mousedown', e => { if (multiClick(e)) e.preventDefault(); });
+  el.addEventListener('pointerdown', e => {
+    e.stopPropagation();
+    if (multiClick(e) || ((e.shiftKey || e.ctrlKey || e.metaKey) && S.multi && S.multi.has(o))){ e.preventDefault(); toggleMulti(o); return; }
+    if (S.sel !== o) select(o);
+  });
   h.addEventListener('pointerdown', e => startDrag(e, o, 'move'));
   return el;
 }
@@ -518,7 +531,7 @@ function textStillVisible(p, r){
     ink++;
     if (Math.abs(a[i]-b[i]) + Math.abs(a[i+1]-b[i+1]) + Math.abs(a[i+2]-b[i+2]) > 60) gone++;
   }
-  return ink > 4 && gone < 0.6 * ink;
+  return ink > 4 && gone < 0.3 * ink;
 }
 
 function readPixels(canvas, vpw, r){
@@ -629,7 +642,7 @@ function snapshot(){ return S.pages.map(p => ({objs:p.objs.map(plain), done:p.it
 function pushUndo(){
   if (!S.doc) return;
   S.undo.push(snapshot()); if (S.undo.length > 150) S.undo.shift();
-  S.redo = []; S.typing = false; syncUndoButtons();
+  S.redo = []; S.typing = false; S.lhBurst = 0; syncUndoButtons();
 }
 // one undo step per burst of typing
 function typingUndo(){
@@ -657,14 +670,16 @@ function syncUndoButtons(){ $('undoBtn').disabled = !S.undo.length; $('redoBtn')
 /* ======================= editing a single line ======================= */
 function convertItem(p, i, e){
   pushUndo();
-  const it = p.items[i];
-  it.done = true;
-  const cover = Object.assign(inkCover(p, it), {src:i});
-  const {bg, fg} = sampleColors(p, cover);
-  cover.color = bg;
-  const o = Object.assign({id:S.nextId++, type:'text', html:esc(it.str), text:it.str, x:it.x, y:0, size:Math.round(it.size * 10) / 10,
-             color:fg, covers:[cover], wordSpacing:0}, detectFont(p, it));
-  o.y = it.base - firstBaseline(o) * o.size;
+  // the whole line (all its pieces and styles) becomes one editable box, and all of its old ink is covered
+  const [o] = buildParagraphs(p, i);
+  if (!o) return;
+  o.covers = o.srcs.map(k => {
+    const c = Object.assign(inkCover(p, p.items[k]), {src:k});
+    c.color = sampleColors(p, c).bg;
+    return c;
+  });
+  for (const k of ['flow', 'srcs', 'orig', 'w', 'indent']) delete o[k];
+  o.align = 'left'; o.lh = LH;
   p.objs.push(o);
   markDirty();
   layoutLayer(p);
@@ -811,7 +826,7 @@ async function convertPage(p){
   finally{ busy(false); }
 }
 
-function buildParagraphs(p){
+function buildParagraphs(p, lineOf){
   const its = [];
   p.items.forEach((it, i) => { if (!it.done) its.push(Object.assign({i}, it)); });
   if (!its.length) return [];
@@ -849,6 +864,7 @@ function buildParagraphs(p){
     L.fi = L.pieces.find(pc => pc.st && styleKey(pc.st) === mainKey).st;
   }
   lines.sort((a, b) => a.base - b.base || a.x - b.x);
+  if (lineOf != null){ const L = lines.find(l => l.items.some(it => it.i === lineOf)); lines.length = 0; if (L) lines.push(L); }
 
   // 2. lines -> paragraphs
   const paras = [];
@@ -1182,11 +1198,21 @@ function removeObj(o, silent){
 }
 
 /* ======================= selection & styling ======================= */
-function select(o){
+function select(o, keepMulti){
+  if (!keepMulti) clearMulti();
   if (S.sel && S.sel.el) S.sel.el.classList.remove('sel');
   S.sel = o;
   if (o && o.el) o.el.classList.add('sel');
   syncToolbar();
+}
+// several paragraphs can be selected (Shift/Ctrl/Cmd+click) for line spacing
+function clearMulti(){ for (const o of S.multi || []) if (o.el) o.el.classList.remove('msel'); S.multi = new Set(); }
+function toggleMulti(o){
+  if (!S.multi) S.multi = new Set();
+  if (S.sel && S.sel.type === 'text' && !S.multi.has(S.sel)){ S.multi.add(S.sel); S.sel.el && S.sel.el.classList.add('msel'); }
+  if (S.multi.has(o)){ S.multi.delete(o); o.el && o.el.classList.remove('msel'); }
+  else { S.multi.add(o); o.el && o.el.classList.add('msel'); }
+  select(o, true); syncToolbar();
 }
 function deselect(){
   if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
@@ -1276,6 +1302,41 @@ function applyStyle(patch){
     markDirty();
   } else Object.assign(S.def, patch);
   syncToolbar();
+}
+function setLh(o, v){
+  if (o.flow){ o.lh = v; styleText(o); afterResize(o); }
+  else { const base = o.y + firstBaseline(o) * o.size; o.lh = v; o.y = base - firstBaseline(o) * o.size; styleText(o); }
+}
+function pageInView(){
+  const mid = viewer.getBoundingClientRect().top + viewer.clientHeight / 2;
+  let best = null, bd = Infinity;
+  for (const p of S.pages){ const r = p.el.getBoundingClientRect(); const d = mid < r.top ? r.top - mid : mid > r.bottom ? mid - r.bottom : 0; if (d < bd){ bd = d; best = p; } }
+  return best;
+}
+// one undo step per burst of line-spacing changes
+function lhUndo(){ const t = Date.now(); if (!(S.lhBurst && t - S.lhBurst < 1500)) pushUndo(); S.lhBurst = t; }
+async function applyLh(v){
+  if (!S.doc) return;
+  const scope = $('lhScope').value;
+  let targets;
+  if (scope === 'sel'){
+    targets = [...new Set([S.sel, ...(S.multi || [])])].filter(o => o && o.type === 'text' && o.el && o.el.isConnected);
+    if (!targets.length){ S.def.lh = v; return; }
+    lhUndo();
+  } else {
+    if (S.locked){ lockedNote(); return; }
+    const pages = scope === 'all' ? S.pages : [S.sel && S.sel.page || pageInView()].filter(Boolean);
+    // line spacing reflows text, so the pages switch to Edit page
+    let converted = false;
+    for (const p of pages) if (!p.conv && p.items.some(it => !it.done)){ await convertPage(p); converted = true; }
+    if (!converted) lhUndo(); else S.lhBurst = Date.now();
+    targets = pages.flatMap(p => p.objs.filter(o => o.type === 'text' && o.el));
+    S.def.lh = v;
+  }
+  targets.sort((a, b) => a.page.index - b.page.index || a.y - b.y);
+  for (const o of targets) setLh(o, v);
+  markDirty(); syncToolbar();
+  $('lhIn').value = v;
 }
 function toggle(prop){ applyStyle({[prop]:!currentStyle()[prop]}); }
 
@@ -1389,6 +1450,134 @@ function stripPageText(L, doc, page, clone){
   fixResources(page.node, 0);
 }
 
+/* ===== Edit line: delete only the old text you replaced (it is not just covered) ===== */
+// Where every text-drawing operator of the page draws, in order (page-level content only).
+async function textOpBoxes(p){
+  const ol = await p.page.getOperatorList({annotationMode:pdfjsLib.AnnotationMode.DISABLE});
+  const O = pdfjsLib.OPS, U = pdfjsLib.Util, fn = ol.fnArray, args = ol.argsArray;
+  let ctm = [1, 0, 0, 1, 0, 0], tm = [1, 0, 0, 1, 0, 0], tlm = tm.slice(), depth = 0;
+  let ts = {fs:0, fm:[0.001, 0, 0, 0.001, 0, 0], tc:0, tw:0, th:1, rise:0, tl:0, vert:false};
+  const stack = [], out = [];
+  const move = (x, y) => { tlm = U.transform(tlm, [1, 0, 0, 1, x, y]); tm = tlm.slice(); };
+  for (let i = 0; i < fn.length; i++){
+    const f = fn[i], a = args[i];
+    if (f === O.paintFormXObjectBegin){ depth++; continue; }
+    if (f === O.paintFormXObjectEnd){ depth--; continue; }
+    if (depth) continue;
+    switch (f){
+      case O.save: stack.push([ctm, Object.assign({}, ts)]); break;
+      case O.restore: if (stack.length){ const [c, t] = stack.pop(); ctm = c; ts = t; } break;
+      case O.transform: ctm = U.transform(ctm, a); break;
+      case O.beginText: tm = [1, 0, 0, 1, 0, 0]; tlm = tm.slice(); break;
+      case O.setFont: {
+        ts.fs = a[1];
+        const fo = p.page.commonObjs.has(a[0]) ? p.page.commonObjs.get(a[0]) : null;
+        ts.fm = fo && fo.fontMatrix || [0.001, 0, 0, 0.001, 0, 0]; ts.vert = !!(fo && fo.vertical);
+        break;
+      }
+      case O.setTextMatrix: tm = (a.length === 1 ? a[0] : a).slice(0, 6); tlm = tm.slice(); break;
+      case O.moveText: move(a[0], a[1]); break;
+      case O.setLeadingMoveText: ts.tl = -a[1]; move(a[0], a[1]); break;
+      case O.nextLine: move(0, -ts.tl); break;
+      case O.setLeading: ts.tl = a[0]; break;
+      case O.setCharSpacing: ts.tc = a[0]; break;
+      case O.setWordSpacing: ts.tw = a[0]; break;
+      case O.setHScale: ts.th = a[0] / 100; break;
+      case O.setTextRise: ts.rise = a[0]; break;
+      case O.showText: case O.showSpacedText: {
+        if (ts.vert) return null;
+        let sum = 0;
+        for (const g of a[0]){
+          if (typeof g === 'number') sum -= g * ts.fs / 1000;
+          else if (g) sum += (g.width || 0) * ts.fs * ts.fm[0] + ts.tc + (g.isSpace ? ts.tw : 0);
+        }
+        const adv = sum * ts.th, M = U.transform(U.transform(p.vp1.transform, ctm), tm);
+        const fs = Math.abs(ts.fs) || 1;
+        const q1 = U.applyTransform([0, ts.rise - 0.2 * fs], M), q2 = U.applyTransform([adv, ts.rise + 0.75 * fs], M);
+        out.push({x:Math.min(q1[0], q2[0]), y:Math.min(q1[1], q2[1]), w:Math.abs(q2[0] - q1[0]), h:Math.abs(q2[1] - q1[1]), n:ts.fs ? -sum * 1000 / ts.fs : 0});
+        tm = U.transform(tm, [1, 0, 0, 1, adv, 0]);
+        break;
+      }
+    }
+  }
+  return out;
+}
+// Rewrite the text-drawing operators of a content stream. edit(k, op, operands) returns a replacement or null to keep it.
+function editTextOps(bytes, edit){
+  const n = bytes.length, parts = [];
+  const WS = c => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09 || c === 0x0c || c === 0x00;
+  const DELIM = c => c === 0x28 || c === 0x29 || c === 0x3c || c === 0x3e || c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d || c === 0x2f || c === 0x25;
+  let i = 0, opStart = 0, last = 0, k = 0;
+  while (i < n){
+    const c = bytes[i];
+    if (WS(c)){ i++; continue; }
+    if (c === 0x25){ while (i < n && bytes[i] !== 0x0a && bytes[i] !== 0x0d) i++; continue; }
+    if (c === 0x28){
+      let d = 1; i++;
+      while (i < n && d){ const b = bytes[i]; if (b === 0x5c) i += 2; else { if (b === 0x28) d++; else if (b === 0x29) d--; i++; } }
+      continue;
+    }
+    if (c === 0x3c){ if (bytes[i+1] === 0x3c){ i += 2; continue; } while (i < n && bytes[i] !== 0x3e) i++; i++; continue; }
+    if (c === 0x3e || c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d){ i++; continue; }
+    if (c === 0x2f){ i++; while (i < n && !WS(bytes[i]) && !DELIM(bytes[i])) i++; continue; }
+    const s0 = i;
+    while (i < n && !WS(bytes[i]) && !DELIM(bytes[i])) i++;
+    if (i === s0){ i++; continue; }
+    const tok = String.fromCharCode.apply(null, bytes.subarray(s0, i));
+    if (/^[+\-.\d]/.test(tok) || tok === 'true' || tok === 'false' || tok === 'null') continue;
+    if (tok === 'ID'){
+      i++;
+      while (i < n && !(WS(bytes[i-1]) && bytes[i] === 0x45 && bytes[i+1] === 0x49 && (i + 2 >= n || WS(bytes[i+2])))) i++;
+      i += 2; opStart = i; continue;
+    }
+    if (tok === 'Tj' || tok === 'TJ' || tok === "'" || tok === '"'){
+      const r = edit(k++, tok, bytes.subarray(opStart, s0));
+      if (r != null){ parts.push(bytes.subarray(last, opStart), new TextEncoder().encode(' ' + r + ' ')); last = i; }
+    }
+    opStart = i;
+  }
+  parts.push(bytes.subarray(last, n));
+  const out = new Uint8Array(parts.reduce((a, b) => a + b.length, 0)); let o = 0;
+  for (const b of parts){ out.set(b, o); o += b.length; }
+  return {bytes:out, count:k};
+}
+// Delete the original text under the edited lines (and whiteouts) of a page edited line by line.
+// Each deleted piece is replaced by an empty move of the same width, so the rest of the page stays put.
+async function removeCoveredText(L, doc, page, p){
+  const areas = [];
+  for (const o of p.objs){
+    if (o.type === 'text' && o.covers) areas.push(...o.covers);
+    if (o.type === 'rect') areas.push(o);
+  }
+  if (!areas.length) return;
+  const boxes = await textOpBoxes(p).catch(() => null);
+  if (!boxes) return;
+  const ctx = doc.context, N = s => L.PDFName.of(s);
+  const contents = page.node.Contents();
+  const parts = [];
+  if (contents instanceof L.PDFArray){ for (let k = 0; k < contents.size(); k++) parts.push(contents.lookup(k)); }
+  else if (contents) parts.push(contents);
+  const chunks = parts.map(st => st instanceof L.PDFRawStream ? L.decodePDFRawStream(st).decode() : st.getContents());
+  const all = new Uint8Array(chunks.reduce((a, c) => a + c.length + 1, 0)); let o = 0;
+  for (const c of chunks){ all.set(c, o); o += c.length; all[o++] = 0x0a; }
+  const inside = b => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    return areas.some(r => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h); };
+  const kill = new Set(boxes.map((b, k) => inside(b) ? k : -1).filter(k => k >= 0));
+  if (!kill.size) return;
+  const num = v => +v.toFixed(3);
+  const res = editTextOps(all, (k, op, operands) => {
+    if (!kill.has(k)) return null;
+    const mv = '[' + num(boxes[k].n) + '] TJ';
+    if (op === 'Tj' || op === 'TJ') return mv;
+    if (op === "'") return 'T* ' + mv;
+    const m = String.fromCharCode.apply(null, operands).match(/^\s*([+\-.\d]+)\s+([+\-.\d]+)/);
+    return m ? `${m[1]} Tw ${m[2]} Tc T* ${mv}` : null;
+  });
+  if (res.count !== boxes.length) return; // the page's text didn't line up as expected: leave it covered only
+  const d = ctx.obj({}); d.set(N('Length'), L.PDFNumber.of(res.bytes.length));
+  page.node.set(N('Contents'), ctx.register(L.PDFRawStream.of(d, res.bytes)));
+}
+
 /* ======================= saving ======================= */
 function hexToRgb(h){
   const n = parseInt(h.slice(1), 16);
@@ -1430,6 +1619,7 @@ function textRuns(o, p){
 
 async function save(){
   if (!S.doc) return;
+  if (S.locked){ lockedNote(); return; }
   if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
   busy(true);
   try{
@@ -1475,6 +1665,7 @@ async function save(){
           pg.drawText(r.str, {x:x1, y:y1, size:r.size, font:f, color:hexToRgb(st.color), rotate:degrees(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI)});
         }
       }
+      if (!p.conv) await removeCoveredText(PDFLib, pdf, pg, p);
       for (const o of p.objs){
         if (o.type === 'text' && o.covers && !p.conv) for (const c of o.covers) fill(pg, box(p, c), c.color);
         if (o.type === 'rect') fill(pg, box(p, o), o.color);
@@ -1521,6 +1712,12 @@ function updateStatus(){
   $('status').textContent = `${S.name}.pdf · ${S.doc.numPages} page${S.doc.numPages > 1 ? 's' : ''} · ${n} edit${n === 1 ? '' : 's'}` +
     (S.dirty ? ' · unsaved' : '') + (S.customName ? ' · font: ' + S.customName : '');
 }
+function lockedNote(){
+  alert('This PDF is protected with a permissions (owner) password, so it can only be viewed here: ' +
+        'its contents are encrypted and the editor cannot remove or change the text or save it.\n\n' +
+        'If you are allowed to edit it, open it in a PDF app with the password and save an unprotected copy, ' +
+        'or ask the author for one, then open that copy here.');
+}
 function busy(on){ document.body.classList.toggle('busy', on); }
 
 $('openBtn').onclick = () => $('fileIn').click();
@@ -1533,7 +1730,8 @@ document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMod
 $('fontSel').onchange = e => applyStyle({font:e.target.value});
 $('sizeIn').onchange = e => { const v = parseFloat(e.target.value); if (v >= 2 && v <= 300) applyStyle({size:v}); };
 $('wsIn').oninput = e => { const v = parseFloat(e.target.value); if (!isNaN(v) && v >= -50 && v <= 200) applyStyle({wordSpacing:v}); };
-$('lhIn').oninput = e => { const v = parseFloat(e.target.value); if (v >= 0.5 && v <= 5) applyStyle({lh:v}); };
+$('lhIn').oninput = e => { const v = parseFloat(e.target.value); if (v >= 0.5 && v <= 5) S.lhChain = (S.lhChain || Promise.resolve()).then(() => applyLh(v)).catch(console.error); };
+$('lhScope').onchange = () => { const v = parseFloat($('lhIn').value); if ($('lhScope').value !== 'sel' && v >= 0.5 && v <= 5) S.lhChain = (S.lhChain || Promise.resolve()).then(() => applyLh(v)).catch(console.error); };
 $('colorIn').oninput = e => { if (!selRange()) applyStyle({color:e.target.value}); };
 $('colorIn').onchange = e => { if (selRange()) applyStyle({color:e.target.value}); };
 $('boldBtn').onclick = () => toggle('bold');
