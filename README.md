@@ -2,6 +2,8 @@
 
 A single-file PDF text editor that runs entirely in your browser. Download `pdf-text-editor.html` and double-click it — no install, no server, and your PDFs never leave your computer. All libraries are bundled inside the file, so it works offline.
 
+`index.html` is an identical copy of `pdf-text-editor.html`, so the editor can be served with GitHub Pages. If you change one, copy it over the other.
+
 ## Features
 
 - **Edit existing text** — click any text in the PDF and type. Font style, size and color are matched automatically.
