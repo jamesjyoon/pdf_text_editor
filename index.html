@@ -35,25 +35,33 @@ input[type=color]{width:36px;height:32px;padding:2px;border:1px solid var(--line
 .m-add .layer{cursor:copy}
 .m-white .layer{cursor:crosshair}
 .ti{position:absolute;cursor:text;border-radius:2px}
-body:not(.m-edit) .ti{pointer-events:none}
+body:not(.m-edit):not(.m-page) .ti{pointer-events:none}
 .m-edit .ti:hover{background:rgba(47,111,237,.12);outline:1px solid rgba(47,111,237,.55)}
+.m-page .page:hover .ti{background:rgba(47,111,237,.07)}
+.m-page .ti:hover{background:rgba(47,111,237,.14) !important}
 .cover{position:absolute;pointer-events:none}
 .obj{position:absolute}
 .obj.text{outline:1px dashed transparent;outline-offset:1px}
 .obj.text:hover,.obj.sel{outline:1px dashed var(--accent)}
+.obj.text.flow:hover{outline-color:rgba(47,111,237,.45)}
 .obj.text:focus-within{outline:1px solid var(--accent)}
-.obj.text .content{white-space:pre;line-height:1.2;outline:none;min-width:6px;min-height:1em;cursor:text}
+.obj.text .content{white-space:pre;line-height:1.2;outline:none;min-width:6px;min-height:1em;cursor:text;overflow-wrap:break-word}
 .obj.rect{cursor:move}
 .obj.rect:hover,.obj.rect.sel{outline:1px dashed var(--accent)}
 .tool{position:absolute;top:-20px;height:18px;min-width:18px;display:none;align-items:center;justify-content:center;
-  font:600 11px/1 system-ui,sans-serif;color:#fff;border-radius:3px;user-select:none;padding:0 3px}
+  font:600 11px/1 system-ui,sans-serif;color:#fff;border-radius:3px;user-select:none;padding:0 3px;z-index:3}
 .obj:hover>.tool,.obj.sel>.tool{display:flex}
 .handle{left:-1px;background:var(--accent);cursor:move}
+.up{left:20px;background:var(--accent);cursor:pointer}
+.down{left:40px;background:var(--accent);cursor:pointer}
 .del{right:-1px;background:var(--danger);cursor:pointer}
 .rev{right:21px;background:#555;cursor:pointer}
 .rs{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;background:#fff;border:2px solid var(--accent);border-radius:2px;cursor:nwse-resize;display:none}
 .obj.rect:hover>.rs,.obj.rect.sel>.rs{display:block}
 .draft{position:absolute;border:1px dashed var(--accent);background:rgba(255,255,255,.85)}
+.pagebar{position:absolute;top:6px;right:6px;z-index:6;opacity:.55;transition:opacity .15s}
+.pagebar:hover{opacity:1}
+.pagebar button{height:26px;font-size:12px;padding:0 8px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15)}
 #empty{position:absolute;inset:24px;display:flex;align-items:center;justify-content:center}
 #drop{border:2px dashed #b7bdc8;border-radius:14px;padding:48px 40px;text-align:center;background:rgba(255,255,255,.6);max-width:520px}
 #drop h2{margin:0 0 8px;font-size:20px}
@@ -64,7 +72,7 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding:5px 12px
 body.busy #busy{display:flex}
 </style>
 </head>
-<body class="m-edit">
+<body class="m-page">
 <header id="toolbar">
   <div class="grp">
     <span class="brand">PDF Text Editor</span>
@@ -72,7 +80,8 @@ body.busy #busy{display:flex}
     <input id="fileIn" type="file" accept="application/pdf,.pdf" hidden>
   </div>
   <div class="grp" id="modes">
-    <button data-mode="edit" class="on" title="Click existing text to edit it (E)">✎ Edit text</button>
+    <button data-mode="page" class="on" title="Click any text to edit the whole page as paragraphs, like a word processor (P)">¶ Edit page</button>
+    <button data-mode="edit" title="Click a single line of text to edit just that line (E)">✎ Edit line</button>
     <button data-mode="add" title="Click anywhere on a page to add new text (T)">T+ Add text</button>
     <button data-mode="white" title="Drag to cover / erase an area (W)">▭ Whiteout</button>
   </div>
@@ -90,6 +99,10 @@ body.busy #busy{display:flex}
     <button id="italBtn" class="icon" title="Italic"><i>I</i></button>
     <button id="fontBtn" title="Load a .ttf/.otf font, needed for non-Latin text such as Korean, Chinese, Japanese">Load font…</button>
     <input id="fontIn" type="file" accept=".ttf,.otf,font/ttf,font/otf" hidden>
+  </div>
+  <div class="grp">
+    <button id="paraUp" class="icon" title="Move paragraph up (Alt+Shift+↑)">↑</button>
+    <button id="paraDown" class="icon" title="Move paragraph down (Alt+Shift+↓)">↓</button>
   </div>
   <div class="grp">
     <button id="zoomOut" class="icon" title="Zoom out">−</button>
@@ -115,7 +128,7 @@ body.busy #busy{display:flex}
 
 <footer>
   <span id="status">No file loaded</span>
-  <span id="hint">Edit: click any text to change it · drag the ⠿ tab to move · × deletes · ↺ restores the original</span>
+  <span id="hint"></span>
 </footer>
 <div id="busy">Working…</div>
 
@@ -188,7 +201,7 @@ body.busy #busy{display:flex}
   pdfjsLib.GlobalWorkerOptions.workerSrc = wurl;
   try{ pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(wurl); }catch(e){ /* falls back to main-thread parsing */ } }
 
-const LH = 1.2; // line-height used for text boxes, on screen and in the saved PDF
+const LH = 1.2; // default line-height for text boxes
 const FONTS = {
   Helvetica:{css:'Helvetica, Arial, "Liberation Sans", sans-serif', std:['Helvetica','HelveticaBold','HelveticaOblique','HelveticaBoldOblique']},
   Times:{css:'"Times New Roman", Times, "Liberation Serif", serif', std:['TimesRoman','TimesRomanBold','TimesRomanItalic','TimesRomanBoldItalic']},
@@ -196,13 +209,15 @@ const FONTS = {
   Custom:{css:'"PDFEditCustom", sans-serif'}
 };
 const HINTS = {
-  edit:'Edit: click any text to change it · drag the ⠿ tab to move · × deletes · ↺ restores the original',
+  page:'Edit page: click any text to edit the whole page · Enter adds lines and pushes paragraphs below down · Alt+Shift+↑/↓ moves a paragraph · Backspace at the start joins with the paragraph above',
+  edit:'Edit line: click a single line to change it · drag the ⠿ tab to move · × deletes · ↺ restores the original',
   add:'Add text: click anywhere on a page to place a new text box',
   white:'Whiteout: drag a rectangle to cover/erase an area · drag the corner to resize'
 };
+const BULLET = /^\s*([•●○■□▪◦‣∙·\-–—*]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s/;
 
 const S = {
-  bytes:null, name:'document', doc:null, pages:[], scale:1, mode:'edit', sel:null,
+  bytes:null, name:'document', doc:null, pages:[], scale:1, mode:'page', lastEdit:'page', sel:null,
   customFont:null, customName:'', nextId:1, dirty:false,
   def:{font:'Helvetica', size:12, color:'#000000', bold:false, italic:false, wordSpacing:0}
 };
@@ -297,42 +312,58 @@ function layoutLayer(p){
     const d = div('ti');
     Object.assign(d.style, {left:px(it.x - 1), top:px(it.base - it.size * 0.92), width:px(it.w + 2), height:px(it.size * 1.16)});
     d.title = 'Click to edit';
-    d.addEventListener('click', e => convertItem(p, i, e));
+    d.addEventListener('click', e => S.mode === 'page' ? convertPageAt(p, i, e) : convertItem(p, i, e));
     p.layer.appendChild(d);
   });
-  for (const o of p.objs) if (o.type === 'text' && o.cover){
-    o.coverEl = div('cover'); placeRect(o.coverEl, o.cover); o.coverEl.style.background = o.cover.color;
-    p.layer.appendChild(o.coverEl);
+  for (const o of p.objs) if (o.type === 'text' && o.covers) for (const c of o.covers){
+    const el = div('cover'); placeRect(el, c); el.style.background = c.color; p.layer.appendChild(el);
   }
   for (const o of p.objs) if (o.type === 'rect') p.layer.appendChild(makeRectEl(p, o));
   for (const o of p.objs) if (o.type === 'text') p.layer.appendChild(makeTextEl(p, o));
   if (S.sel && S.sel.el) S.sel.el.classList.add('sel');
+  // "restore page" bar for pages edited as a whole
+  const flow = p.objs.some(o => o.flow);
+  if (p.bar) p.bar.remove(), p.bar = null;
+  if (flow){
+    p.bar = div('pagebar');
+    const b = document.createElement('button'); b.textContent = '↺ Restore original page';
+    b.onclick = () => { if (confirm('Undo all paragraph edits on this page?')) restorePage(p); };
+    p.bar.appendChild(b); p.el.appendChild(p.bar);
+  }
 }
 
 function placeRect(el, r){
   Object.assign(el.style, {left:px(r.x), top:px(r.y), width:px(r.w), height:px(r.h)});
 }
 
+function tool(cls, label, title, fn){
+  const t = div('tool ' + cls); t.textContent = label; t.title = title;
+  t.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); fn(e); });
+  return t;
+}
+
 function makeTextEl(p, o){
-  const el = div('obj text'); o.el = el; o.page = p;
+  const el = div('obj text' + (o.flow ? ' flow' : '')); o.el = el; o.page = p;
   const h = div('tool handle'); h.textContent = '⠿'; h.title = 'Drag to move';
   const c = div('content'); o.contentEl = c;
   c.contentEditable = 'plaintext-only';
   if (c.contentEditable !== 'plaintext-only') c.contentEditable = 'true';
   c.spellcheck = false;
   c.textContent = o.text;
-  const d = div('tool del'); d.textContent = '×'; d.title = 'Delete this text';
-  el.append(h, c, d);
-  if (o.cover){ const r = div('tool rev'); r.textContent = '↺'; r.title = 'Restore original text'; el.appendChild(r);
-    r.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); revert(o); }); }
+  el.append(h, c, tool('del', '×', o.flow ? 'Delete this paragraph' : 'Delete this text', () => removeObj(o)));
+  if (o.flow){
+    el.append(tool('up', '↑', 'Move paragraph up (Alt+Shift+↑)', () => moveBlock(o, -1)),
+              tool('down', '↓', 'Move paragraph down (Alt+Shift+↓)', () => moveBlock(o, 1)));
+  }
+  if (o.covers) el.appendChild(tool('rev', '↺', 'Restore original text', () => revert(o)));
   styleText(o);
-  c.addEventListener('input', () => { o.text = c.innerText.replace(/\n$/, ''); markDirty(); });
+  c.addEventListener('input', () => { o.text = c.innerText.replace(/\n$/, ''); markDirty(); afterResize(o); });
   c.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
   c.addEventListener('focus', () => select(o));
-  c.addEventListener('blur', () => { if (!o.text && !o.cover) setTimeout(() => { if (document.activeElement !== c && !o.text) removeObj(o, true); }, 0); });
+  c.addEventListener('blur', () => { if (!o.text && !o.covers) setTimeout(() => { if (document.activeElement !== c && !o.text) removeObj(o, true); }, 0); });
+  c.addEventListener('keydown', e => textKey(e, o));
   el.addEventListener('pointerdown', e => { e.stopPropagation(); if (S.sel !== o) select(o); });
   h.addEventListener('pointerdown', e => startDrag(e, o, 'move'));
-  d.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); removeObj(o); });
   return el;
 }
 
@@ -340,53 +371,35 @@ function styleText(o){
   o.el.style.left = px(o.x); o.el.style.top = px(o.y);
   Object.assign(o.contentEl.style, {
     fontSize:px(o.size), fontFamily:FONTS[o.font].css, fontWeight:o.bold ? 700 : 400,
-    fontStyle:o.italic ? 'italic' : 'normal', color:o.color, wordSpacing:px(o.wordSpacing || 0)
+    fontStyle:o.italic ? 'italic' : 'normal', color:o.color, wordSpacing:px(o.wordSpacing || 0),
+    lineHeight:String(o.lh || LH),
+    whiteSpace:o.w ? 'pre-wrap' : 'pre', width:o.w ? px(o.w) : '',
+    textAlign:o.align || 'left', textIndent:o.indent ? px(o.indent) : ''
   });
 }
 
 function makeRectEl(p, o){
   const el = div('obj rect'); o.el = el; o.page = p;
   placeRect(el, o); el.style.background = o.color;
-  const d = div('tool del'); d.textContent = '×'; d.title = o.src != null ? 'Remove (restores original text)' : 'Delete';
   const rs = div('rs');
-  el.append(d, rs);
+  el.append(tool('del', '×', o.src != null ? 'Remove (restores original text)' : 'Delete', () => removeObj(o)), rs);
   el.addEventListener('pointerdown', e => { if (e.target === el) startDrag(e, o, 'move'); else e.stopPropagation(); });
   rs.addEventListener('pointerdown', e => startDrag(e, o, 'resize'));
-  d.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); removeObj(o); });
   return el;
 }
 
-/* ---------------- editing existing text ---------------- */
-function convertItem(p, i, e){
-  const it = p.items[i];
-  it.done = true;
-  const cover = {x:it.x - 1, y:it.base - it.size * 0.92, w:it.w + 2, h:it.size * 1.16};
-  const {bg, fg} = sampleColors(p, cover);
-  cover.color = bg;
+/* ---------------- fonts & colors of original text ---------------- */
+function detectFont(p, it){
   let name = '';
   try{ const f = p.page.commonObjs.get(it.fontName); name = (f && f.name) || ''; }catch(_){}
   const probe = (name + ' ' + it.family).toLowerCase();
   let font = 'Helvetica';
   if (/courier|mono/.test(probe)) font = 'Courier';
   else if (/times|roman|georgia|garamond|minion|cambria|palatino|book|(^|[^-])serif/.test(probe) && !/sans/.test(probe)) font = 'Times';
-  const o = {id:S.nextId++, type:'text', text:it.str, x:it.x, y:0, size:Math.round(it.size * 10) / 10,
-             font, bold:/bold|black|heavy|semibold|demi/i.test(name), italic:/italic|oblique/i.test(name),
-             color:fg, cover, src:i};
-  o.y = it.base - baselineRatio(o) * o.size;
-  p.objs.push(o);
-  markDirty();
-  layoutLayer(p);
-  select(o);
-  placeCaret(o.contentEl, e.clientX, e.clientY);
+  return {font, bold:/bold|black|heavy|semibold|demi/i.test(name), italic:/italic|oblique/i.test(name)};
 }
 
-function revert(o){
-  const p = o.page;
-  p.objs = p.objs.filter(x => x !== o);
-  if (o.src != null) p.items[o.src].done = false;
-  if (S.sel === o) S.sel = null;
-  markDirty(); layoutLayer(p); syncToolbar();
-}
+function itemCover(it){ return {x:it.x - 1, y:it.base - it.size * 0.92, w:it.w + 2, h:it.size * 1.16}; }
 
 // Guess background (most common color) and text color (most different from bg) under a box.
 function sampleColors(p, r){
@@ -417,18 +430,28 @@ function sampleColors(p, r){
 }
 const toHex = a => '#' + a.map(v => v.toString(16).padStart(2, '0')).join('');
 
-// Ratio (of font size) from top of a text box to the first baseline, measured in the browser.
-const blCache = {};
-function baselineRatio(o){
+// Font metrics measured in the browser (ratios of font size), cached per font style.
+const metricCache = {};
+function metrics(o){
   const fam = FONTS[o.font].css, key = fam + '|' + o.bold + '|' + o.italic;
-  if (blCache[key] != null) return blCache[key];
+  if (metricCache[key]) return metricCache[key];
   const w = div();
   w.style.cssText = `position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;font-size:100px;line-height:${LH};font-family:${fam};font-weight:${o.bold?700:400};font-style:${o.italic?'italic':'normal'}`;
-  w.innerHTML = 'Hg<span style="display:inline-block;width:1px;height:0;vertical-align:baseline"></span>';
+  w.innerHTML = 'H<span style="display:inline-block;width:1px;height:0;vertical-align:baseline"></span>';
   document.body.appendChild(w);
-  const r = (w.lastChild.getBoundingClientRect().top - w.getBoundingClientRect().top) / 100;
+  const mark = w.lastChild.getBoundingClientRect().top, top = w.getBoundingClientRect().top;
+  const r = document.createRange(); r.setStart(w.firstChild, 0); r.setEnd(w.firstChild, 1);
+  const glyphTop = r.getBoundingClientRect().top;
   w.remove();
-  return blCache[key] = r;
+  return metricCache[key] = {baseline:(mark - top) / 100, ascent:(mark - glyphTop) / 100};
+}
+// distance from the top of a text box to its first baseline, as a ratio of font size
+const firstBaseline = o => metrics(o).baseline + ((o.lh || LH) - LH) / 2;
+
+const mctx = document.createElement('canvas').getContext('2d');
+function textWidth(o, s){
+  mctx.font = `${o.italic ? 'italic ' : ''}${o.bold ? 700 : 400} 100px ${FONTS[o.font].css}`;
+  return mctx.measureText(s).width / 100 * o.size;
 }
 
 function placeCaret(el, x, y){
@@ -443,26 +466,280 @@ function placeCaret(el, x, y){
   if (!r || !el.contains(r.startContainer)){ r = document.createRange(); r.selectNodeContents(el); r.collapse(false); }
   r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
 }
+function setCaretOffset(el, off){
+  el.focus();
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
+  let n, placed = false;
+  while ((n = w.nextNode())){ if (off <= n.length){ r.setStart(n, off); placed = true; break; } off -= n.length; }
+  if (!placed){ r.selectNodeContents(el); r.collapse(false); }
+  r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+function caretInfo(el){
+  const s = getSelection();
+  if (!s.rangeCount || !s.isCollapsed) return null;
+  const r = s.getRangeAt(0);
+  if (!el.contains(r.startContainer)) return null;
+  const pre = document.createRange(); pre.selectNodeContents(el); pre.setEnd(r.startContainer, r.startOffset);
+  return {before:pre.toString().length, total:el.textContent.replace(/\n$/, '').length};
+}
+
+/* ---------------- editing a single line ---------------- */
+function convertItem(p, i, e){
+  const it = p.items[i];
+  it.done = true;
+  const cover = Object.assign(itemCover(it), {src:i});
+  const {bg, fg} = sampleColors(p, cover);
+  cover.color = bg;
+  const o = Object.assign({id:S.nextId++, type:'text', text:it.str, x:it.x, y:0, size:Math.round(it.size * 10) / 10,
+             color:fg, covers:[cover], wordSpacing:0}, detectFont(p, it));
+  o.y = it.base - firstBaseline(o) * o.size;
+  p.objs.push(o);
+  markDirty();
+  layoutLayer(p);
+  select(o);
+  placeCaret(o.contentEl, e.clientX, e.clientY);
+}
+
+/* ---------------- editing a whole page as paragraphs ---------------- */
+function convertPageAt(p, i, e){
+  convertPage(p);
+  const o = p.objs.find(x => x.flow && x.covers.some(c => c.src === i));
+  if (o){ select(o); placeCaret(o.contentEl, e.clientX, e.clientY); }
+}
+
+function convertPage(p){
+  const its = [];
+  p.items.forEach((it, i) => { if (!it.done) its.push(Object.assign({i}, it)); });
+  if (!its.length) return;
+  its.sort((a, b) => a.base - b.base || a.x - b.x);
+
+  // 1. pieces of text -> lines
+  const lines = [];
+  for (const it of its){
+    let L = null;
+    for (let k = lines.length - 1; k >= 0; k--){
+      const l = lines[k], s = Math.max(l.size, it.size);
+      if (it.base - l.base > s) break;
+      if (Math.abs(l.base - it.base) <= 0.35 * Math.min(l.size, it.size) && it.x <= l.r + 1.8 * s && it.x + it.w >= l.x - 1.8 * s){ L = l; break; }
+    }
+    if (L){
+      L.items.push(it); L.x = Math.min(L.x, it.x); L.r = Math.max(L.r, it.x + it.w);
+      if (it.size > L.size){ L.size = it.size; L.base = it.base; }
+    } else lines.push({items:[it], x:it.x, r:it.x + it.w, base:it.base, size:it.size});
+  }
+  for (const L of lines){
+    L.items.sort((a, b) => a.x - b.x);
+    let t = '', prevR = null;
+    for (const it of L.items){
+      if (prevR != null && it.x - prevR > 0.12 * L.size && !/\s$/.test(t) && !/^\s/.test(it.str)) t += ' ';
+      t += it.str; prevR = it.x + it.w;
+    }
+    L.text = t.trim();
+    L.fi = detectFont(p, L.items.find(it => it.size === L.size) || L.items[0]);
+  }
+  lines.sort((a, b) => a.base - b.base || a.x - b.x);
+
+  // 2. lines -> paragraphs
+  const paras = [];
+  for (const L of lines){
+    let P = null;
+    for (const Q of paras){
+      const last = Q.lines[Q.lines.length - 1], dy = L.base - last.base;
+      if (dy < 0.8 * last.size || dy > 1.8 * last.size) continue;
+      if (Math.abs(L.size - last.size) > 0.15 * last.size) continue;
+      if (L.fi.bold !== last.fi.bold || L.fi.font !== last.fi.font) continue;
+      if (!(L.x < Q.r && Q.x < L.r)) continue;
+      if (Math.abs(L.x - Q.x) > 3 * L.size) continue;
+      if (Q.lines.length >= 2 && Math.abs(dy - Q.dy) > 0.2 * Q.dy) continue;
+      if (Q.lines.length >= 2 && last.r < Q.r - 0.2 * (Q.r - Q.x)) continue; // previous line ended a paragraph
+      if (BULLET.test(L.text)) continue;
+      P = Q; P.dy = P.dy || dy; break;
+    }
+    if (P){ P.lines.push(L); P.x = Math.min(P.x, L.x); P.r = Math.max(P.r, L.r); }
+    else paras.push({lines:[L], x:L.x, r:L.r});
+  }
+  const textRight = Math.max(...lines.map(l => l.r));
+
+  // 3. paragraphs -> editable blocks
+  const blocks = [];
+  for (const P of paras){
+    const first = P.lines[0], n = P.lines.length, W = P.r - P.x;
+    // right edge of the text column this paragraph sits in (other lines starting at the same left edge)
+    const colRight = Math.max(P.r, ...lines.filter(l => Math.abs(l.x - P.x) < 3 * first.size).map(l => l.r));
+    const o = Object.assign({id:S.nextId++, type:'text', flow:true, size:first.size, x:P.x, align:'left',
+                             indent:first.x - P.x, lh:n > 1 ? P.dy / first.size : LH, wordSpacing:0}, first.fi);
+    if (n >= 2){
+      const full = P.lines.slice(0, -1), cx = (P.x + P.r) / 2, varied = P.lines.some(l => l.x - P.x > o.size);
+      if (n >= 3 && full.filter(l => l.r >= P.r - 0.02 * W).length >= 0.7 * full.length) o.align = 'justify';
+      else if (varied && P.lines.every(l => Math.abs((l.x + l.r) / 2 - cx) < 0.04 * W + 1)) o.align = 'center';
+      else if (varied && P.lines.every(l => P.r - l.r < 0.02 * W + 1)) o.align = 'right';
+      if (o.align === 'center' || o.align === 'right') o.indent = 0;
+    }
+    // match the browser font's width to the original so lines break in the same places
+    const sample = (n > 1 ? P.lines.slice(0, -1) : P.lines).filter(l => l.text.length > 3);
+    const ratios = sample.map(l => (l.r - l.x) / Math.max(1e-3, textWidth(o, l.text)));
+    const ratio = ratios.length ? Math.min(...ratios) : 1;
+    if (ratio < 0.985 && ratio > 0.75){
+      const ns = Math.round(o.size * ratio * 10) / 10;
+      o.lh = o.lh * o.size / ns; o.size = ns;
+    } else if (ratio > 1.015 && o.align !== 'justify' && n > 1){
+      const ws = Math.min(...sample.map(l => {
+        const sp = (l.text.match(/ /g) || []).length;
+        return sp ? ((l.r - l.x) - textWidth(o, l.text)) / sp : Infinity;
+      }));
+      if (isFinite(ws)) o.wordSpacing = Math.round(Math.min(ws, o.size * 0.5) * 10) / 10;
+    }
+    // join lines: soft-wrap real paragraphs, keep deliberate line breaks
+    let text = first.text;
+    for (let k = 1; k < n; k++){
+      const prev = P.lines[k - 1], L = P.lines[k];
+      const word = L.text.split(/\s/)[0];
+      if (prev.r + textWidth(o, ' ' + word) < colRight - 0.01 * W) text += '\n' + L.text;
+      else if (/[A-Za-z]-$/.test(text) && /^[a-z]/.test(L.text)) text = text.slice(0, -1) + L.text;
+      else text += ' ' + L.text;
+    }
+    o.text = text;
+    o.w = o.align === 'justify' ? W + 0.5 : o.align === 'left' ? colRight - P.x + 0.3 * o.size : W + 0.3 * o.size;
+    o.y = first.base - firstBaseline(o) * o.size;
+    o.covers = P.lines.flatMap(l => l.items).map(it => {
+      p.items[it.i].done = true;
+      const c = Object.assign(itemCover(it), {src:it.i});
+      c.color = sampleColors(p, c).bg;
+      return c;
+    });
+    o.color = sampleColors(p, o.covers[0]).fg;
+    o._P = P;
+    blocks.push(o);
+  }
+  // single lines may grow to the right until the next block or the right margin
+  for (const o of blocks){
+    const P = o._P, a = P.lines[0], z = P.lines[P.lines.length - 1];
+    o._t = a.base - a.size; o._b = z.base + 0.3 * a.size; o._r = P.r;
+  }
+  for (const o of blocks){
+    if (o._P.lines.length > 1) continue;
+    let limit = Math.max(textRight, o._r);
+    for (const q of blocks) if (q !== o && q._t < o._b && q._b > o._t && q.x >= o._r - 1) limit = Math.min(limit, q.x - 0.5 * o.size);
+    o.w = Math.max(o.w, limit - o.x);
+  }
+  for (const o of blocks){ delete o._P; delete o._t; delete o._b; delete o._r; }
+  for (const o of blocks) p.objs.push(o);
+  markDirty();
+  layoutLayer(p);
+  for (const o of blocks) o.h = o.h0 = heightOf(o);
+}
+
+const heightOf = o => o.el.getBoundingClientRect().height / S.scale;
+const overlapsH = (a, b) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1;
+
+// When a paragraph grows or shrinks, move everything below it (in the same column) by the same amount.
+function shiftBelow(p, region, delta, exclude){
+  if (!delta) return;
+  const regions = [region];
+  const blocks = p.objs.filter(b => b.flow && b !== exclude && b.el).sort((a, b) => a.y - b.y);
+  for (const b of blocks){
+    const hit = regions.some(r => b.y > r.top + 0.5 && b.y >= r.bottom - 0.3 * b.size && b.x < r.x + r.w - 1 && r.x < b.x + b.w - 1);
+    if (!hit) continue;
+    regions.push({x:b.x, w:b.w, top:b.y, bottom:b.y + b.h});
+    b.y += delta; b.el.style.top = px(b.y);
+  }
+}
+const regionOf = o => ({x:o.x, w:o.w, top:o.y, bottom:o.y + o.h});
+
+function afterResize(o){
+  if (!o.flow || !o.el) return;
+  const h = heightOf(o), d = h - o.h;
+  if (Math.abs(d) < 0.05) return;
+  const region = regionOf(o);
+  o.h = h;
+  shiftBelow(o.page, region, d, o);
+}
+
+// nearest paragraph directly above (dir -1) or below (dir 1) in the same column
+function neighbor(o, dir){
+  let best = null;
+  for (const b of o.page.objs){
+    if (!b.flow || b === o || !b.el || !overlapsH(o, b)) continue;
+    if (dir < 0 && b.y < o.y && b.y + b.h <= o.y + 0.3 * o.size && (!best || b.y > best.y)) best = b;
+    if (dir > 0 && b.y > o.y && b.y >= o.y + o.h - 0.3 * o.size && (!best || b.y < best.y)) best = b;
+  }
+  return best;
+}
+
+function moveBlock(o, dir){
+  if (!o || !o.flow) return;
+  const n = neighbor(o, dir);
+  if (!n) return;
+  const [a, b] = dir < 0 ? [n, o] : [o, n]; // a is above b
+  const gap = b.y - (a.y + a.h), top = a.y;
+  b.y = top; a.y = top + b.h + gap;
+  styleText(a); styleText(b); markDirty();
+}
+
+// join paragraph b into paragraph a (a is directly above b), like Backspace at the start of a paragraph in Word
+function mergeInto(a, b){
+  const p = a.page, at = a.text.length, region = regionOf(b);
+  a.text = a.text + b.text;
+  a.covers = (a.covers || []).concat(b.covers || []);
+  p.objs = p.objs.filter(x => x !== b);
+  layoutLayer(p);
+  a.h = heightOf(a);
+  shiftBelow(p, region, (a.y + a.h) - region.bottom, a);
+  select(a); setCaretOffset(a.contentEl, at); markDirty();
+}
+
+function textKey(e, o){
+  if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')){
+    e.preventDefault(); moveBlock(o, e.key === 'ArrowUp' ? -1 : 1); return;
+  }
+  if (!o.flow) return;
+  if (e.key === 'Backspace'){
+    const ci = caretInfo(o.contentEl);
+    if (ci && ci.before === 0){ const a = neighbor(o, -1); if (a){ e.preventDefault(); mergeInto(a, o); } }
+  } else if (e.key === 'Delete'){
+    const ci = caretInfo(o.contentEl);
+    if (ci && ci.before >= ci.total){ const b = neighbor(o, 1); if (b){ e.preventDefault(); mergeInto(o, b); } }
+  }
+}
+
+function restorePage(p){
+  p.objs = p.objs.filter(o => {
+    if (!o.flow && !o.flowRect) return true;
+    for (const c of o.covers || []) p.items[c.src].done = false;
+    if (o.flowRect && o.src != null) p.items[o.src].done = false;
+    return false;
+  });
+  if (S.sel && S.sel.page === p) S.sel = null;
+  layoutLayer(p); syncToolbar(); updateStatus();
+}
+
+function revert(o){
+  const p = o.page;
+  if (o.flow) shiftBelow(p, regionOf(o), (o.h0 || o.h) - o.h, o);
+  p.objs = p.objs.filter(x => x !== o);
+  for (const c of o.covers || []) p.items[c.src].done = false;
+  if (S.sel === o) S.sel = null;
+  markDirty(); layoutLayer(p); syncToolbar();
+}
 
 /* ---------------- adding / drawing ---------------- */
 function layerDown(e, p){
   if (e.target !== p.layer || e.button !== 0) return;
   const box = p.layer.getBoundingClientRect();
   const x = (e.clientX - box.left) / S.scale, y = (e.clientY - box.top) / S.scale;
-  if (S.mode === 'edit'){ deselect(); return; }
+  if (S.mode === 'edit' || S.mode === 'page'){ deselect(); return; }
   if (S.mode === 'add'){
     e.preventDefault();
     const o = Object.assign({id:S.nextId++, type:'text', text:''}, S.def);
     o.x = x; o.y = y - o.size * LH / 2;
     p.objs.push(o);
     layoutLayer(p); select(o); o.contentEl.focus();
-    setMode('edit');
+    setMode(S.lastEdit);
     return;
   }
   if (S.mode === 'white'){
     e.preventDefault();
     const draft = div('draft'); p.layer.appendChild(draft);
-    const rect = () => { const r = draft._r; return r; };
     const move = ev => {
       const cx = (ev.clientX - box.left) / S.scale, cy = (ev.clientY - box.top) / S.scale;
       draft._r = {x:Math.min(x, cx), y:Math.min(y, cy), w:Math.abs(cx - x), h:Math.abs(cy - y)};
@@ -471,7 +748,7 @@ function layerDown(e, p){
     const up = () => {
       window.removeEventListener('pointermove', move);
       draft.remove();
-      const r = rect();
+      const r = draft._r;
       if (r && r.w > 2 && r.h > 2){
         const o = Object.assign({id:S.nextId++, type:'rect', color:'#ffffff'}, r);
         p.objs.push(o); markDirty(); layoutLayer(p); select(o);
@@ -499,10 +776,15 @@ function startDrag(e, o, kind){
 
 function removeObj(o, silent){
   const p = o.page; if (!p) return;
+  if (o.flow && o.el){
+    // deleting a paragraph pulls the paragraphs below it up into its place
+    const n = neighbor(o, 1);
+    if (n) shiftBelow(p, regionOf(o), o.y - n.y, o);
+  }
   p.objs = p.objs.filter(x => x !== o);
-  if (o.type === 'text' && o.cover && !silent){
-    // deleting edited original text: keep the area covered so the old text stays erased
-    p.objs.push(Object.assign({id:S.nextId++, type:'rect', src:o.src}, o.cover));
+  if (o.type === 'text' && o.covers && !silent){
+    // keep the area covered so the old text stays erased
+    for (const c of o.covers) p.objs.push(Object.assign({id:S.nextId++, type:'rect', flowRect:!!o.flow}, c));
   } else if (o.type === 'rect' && o.src != null){
     p.items[o.src].done = false; // removing the cover brings the original text back
   }
@@ -527,22 +809,32 @@ function syncToolbar(){
   $('fontSel').value = o.font; $('sizeIn').value = o.size; $('wsIn').value = o.wordSpacing || 0;
   $('boldBtn').classList.toggle('on', !!o.bold); $('italBtn').classList.toggle('on', !!o.italic);
   $('colorIn').value = S.sel && S.sel.type === 'rect' ? S.sel.color : o.color;
+  const flow = !!(S.sel && S.sel.flow);
+  $('paraUp').disabled = $('paraDown').disabled = !flow;
 }
 function applyStyle(patch){
   const o = S.sel;
   if (o && o.type === 'rect'){ if (patch.color){ o.color = patch.color; o.el.style.background = o.color; markDirty(); } return; }
   if (o && o.type === 'text'){
-    const base = o.y + baselineRatio(o) * o.size; // keep the baseline where it is
-    Object.assign(o, patch);
-    o.y = base - baselineRatio(o) * o.size;
-    styleText(o); markDirty();
+    if (o.flow){
+      // paragraphs keep their top edge; line spacing scales with the font size
+      if (patch.size && o.lh) patch.lh = o.lh;
+      Object.assign(o, patch); styleText(o); afterResize(o);
+    } else {
+      const base = o.y + firstBaseline(o) * o.size; // keep the baseline where it is
+      Object.assign(o, patch);
+      o.y = base - firstBaseline(o) * o.size;
+      styleText(o);
+    }
+    markDirty();
   } else Object.assign(S.def, patch);
   syncToolbar();
 }
 
 function setMode(m){
   S.mode = m;
-  document.body.classList.remove('m-edit', 'm-add', 'm-white');
+  if (m === 'page' || m === 'edit') S.lastEdit = m;
+  document.body.classList.remove('m-page', 'm-edit', 'm-add', 'm-white');
   document.body.classList.add('m-' + m);
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $('hint').textContent = HINTS[m];
@@ -567,7 +859,7 @@ async function loadFont(file){
     for (const f of [...document.fonts]) if (f.family.replace(/"/g, '') === 'PDFEditCustom') document.fonts.delete(f);
     document.fonts.add(face);
     S.customFont = bytes; S.customName = file.name;
-    for (const k in blCache) delete blCache[k];
+    for (const k in metricCache) delete metricCache[k];
     const opt = $('fontSel').querySelector('[value=Custom]');
     opt.disabled = false; opt.textContent = file.name.replace(/\.(ttf|otf)$/i, '');
     applyStyle({font:'Custom'});
@@ -579,6 +871,30 @@ async function loadFont(file){
 function hexToRgb(h){
   const n = parseInt(h.slice(1), 16);
   return PDFLib.rgb((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255);
+}
+
+// Read word positions straight from the screen layout, so the PDF matches what you see
+// (wrapping, alignment, indents and spacing included). Returns page-unit coordinates.
+function textRuns(o, p){
+  const runs = [], lay = p.layer.getBoundingClientRect(), k = S.scale;
+  const fpx = o.size * k, asc = metrics(o).ascent * fpx;
+  const walker = document.createTreeWalker(o.contentEl, NodeFilter.SHOW_TEXT), range = document.createRange();
+  let cur = null, n;
+  while ((n = walker.nextNode())){
+    const s = n.data;
+    for (let i = 0; i < s.length; i++){
+      if (/\s/.test(s[i])){ cur = null; continue; }
+      const len = s.codePointAt(i) > 0xffff ? 2 : 1;
+      range.setStart(n, i); range.setEnd(n, i + len);
+      const r = range.getClientRects()[0];
+      const ch = s.substr(i, len);
+      i += len - 1;
+      if (!r) continue;
+      if (cur && Math.abs(r.top - cur.top) < fpx * 0.5 && r.left >= cur.right - fpx * 0.6){ cur.text += ch; cur.right = r.right; }
+      else { cur = {text:ch, left:r.left, right:r.right, top:r.top}; runs.push(cur); }
+    }
+  }
+  return runs.map(r => ({text:r.text, x:(r.left - lay.left) / k, base:(r.top + asc - lay.top) / k}));
 }
 
 async function save(){
@@ -600,39 +916,28 @@ async function save(){
       const pg = docPages[p.index];
       const rot = ((p.page.rotate % 360) + 360) % 360;
       const rects = [];
-      for (const o of p.objs){ if (o.type === 'text' && o.cover) rects.push(o.cover); if (o.type === 'rect') rects.push(o); }
+      for (const o of p.objs){ if (o.type === 'text' && o.covers) rects.push(...o.covers); if (o.type === 'rect') rects.push(o); }
       for (const r of rects){
         const [ax, ay] = pt(p, r.x, r.y), [bx, by] = pt(p, r.x + r.w, r.y + r.h);
         pg.drawRectangle({x:Math.min(ax, bx), y:Math.min(ay, by), width:Math.abs(bx - ax), height:Math.abs(by - ay),
                           color:hexToRgb(r.color), borderWidth:0});
       }
       for (const o of p.objs){
-        if (o.type !== 'text' || !o.text) continue;
+        if (o.type !== 'text' || !o.text || !o.el) continue;
         let font;
         if (o.font === 'Custom' && custom) font = custom;
         else font = await stdFont(FONTS[o.font === 'Custom' ? 'Helvetica' : o.font].std[(o.bold ? 1 : 0) + (o.italic ? 2 : 0)]);
-        const ratio = baselineRatio(o);
-        o.text.split('\n').forEach((line, i) => {
-          if (!line) return;
+        const color = hexToRgb(o.color);
+        for (const run of textRuns(o, p)){
           let f = font;
-          try{ f.encodeText(line); }
+          try{ f.encodeText(run.text); }
           catch(_){
             if (custom) f = custom;
-            else { for (const ch of line){ try{ font.encodeText(ch); }catch(_){ bad.add(ch); } } return; }
+            else { for (const ch of run.text){ try{ font.encodeText(ch); }catch(_){ bad.add(ch); } } continue; }
           }
-          const by = o.y + ratio * o.size + i * LH * o.size;
-          const opts = {size:o.size, font:f, color:hexToRgb(o.color), rotate:degrees(rot)};
-          const ws = o.wordSpacing || 0;
-          if (!ws){ const [x, y] = pt(p, o.x, by); pg.drawText(line, Object.assign({x, y}, opts)); return; }
-          // word spacing: draw each word (with its trailing space) and add the extra gap after every space
-          let cx = o.x;
-          for (const tok of line.match(/[^ \u00a0]*[ \u00a0]?/g)){
-            if (!tok) continue;
-            const [x, y] = pt(p, cx, by);
-            pg.drawText(tok, Object.assign({x, y}, opts));
-            cx += f.widthOfTextAtSize(tok, o.size) + (/[ \u00a0]$/.test(tok) ? ws : 0);
-          }
-        });
+          const [x, y] = pt(p, run.x, run.base);
+          pg.drawText(run.text, {x, y, size:o.size, font:f, color, rotate:degrees(rot)});
+        }
       }
     }
     if (bad.size){
@@ -675,6 +980,8 @@ $('wsIn').oninput = e => { const v = parseFloat(e.target.value); if (!isNaN(v) &
 $('colorIn').oninput = e => applyStyle({color:e.target.value});
 $('boldBtn').onclick = () => applyStyle({bold:!(S.sel && S.sel.type === 'text' ? S.sel.bold : S.def.bold)});
 $('italBtn').onclick = () => applyStyle({italic:!(S.sel && S.sel.type === 'text' ? S.sel.italic : S.def.italic)});
+$('paraUp').onclick = () => moveBlock(S.sel, -1);
+$('paraDown').onclick = () => moveBlock(S.sel, 1);
 $('zoomIn').onclick = () => setZoom(S.scale * 1.2);
 $('zoomOut').onclick = () => setZoom(S.scale / 1.2);
 $('delBtn').onclick = () => { if (S.sel) removeObj(S.sel); };
@@ -686,9 +993,11 @@ document.addEventListener('keydown', e => {
   const editing = document.activeElement && (document.activeElement.isContentEditable || /INPUT|SELECT/.test(document.activeElement.tagName));
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){ e.preventDefault(); save(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o'){ e.preventDefault(); $('fileIn').click(); return; }
-  if (e.key === 'Escape'){ deselect(); setMode('edit'); return; }
+  if (e.key === 'Escape'){ deselect(); setMode(S.lastEdit); return; }
   if (editing) return;
-  if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel){ e.preventDefault(); removeObj(S.sel); }
+  if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')){ e.preventDefault(); moveBlock(S.sel, e.key === 'ArrowUp' ? -1 : 1); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel){ e.preventDefault(); removeObj(S.sel); }
+  else if (e.key === 'p') setMode('page');
   else if (e.key === 'e') setMode('edit');
   else if (e.key === 't') setMode('add');
   else if (e.key === 'w') setMode('white');
@@ -704,6 +1013,7 @@ window.addEventListener('drop', e => {
   if (f) openFile(f);
 });
 window.addEventListener('beforeunload', e => { if (S.dirty){ e.preventDefault(); e.returnValue = ''; } });
+setMode('page'); syncToolbar();
 </script>
 </body>
 </html>
