@@ -102,6 +102,7 @@ body.busy #busy{display:flex}
     </select>
     <input id="sizeIn" type="number" min="2" max="300" step="0.5" value="12" title="Font size in pt (applies to selected words, or the whole box)">
     <label class="ws" title="Word spacing (pt): extra space between words. Negative values tighten.">↔<input id="wsIn" type="number" min="-50" max="200" step="0.5" value="0"></label>
+    <label class="ws" title="Line spacing (× font size): 1 = single, 1.5, 2 = double…">↕<input id="lhIn" type="number" min="0.5" max="5" step="0.05" value="1.2"></label>
     <input id="colorIn" type="color" value="#000000" title="Color (applies to selected words, or the whole box)">
     <button id="boldBtn" class="icon" title="Bold (Ctrl+B)">B</button>
     <button id="italBtn" class="icon" title="Italic (Ctrl+I)"><i>I</i></button>
@@ -227,7 +228,7 @@ const BULLET = /^\s*([•●○■□▪◦‣∙·\-–—*]|\(?\d{1,3}[.)]|\(?
 const S = {
   bytes:null, name:'document', doc:null, pages:[], scale:1, mode:'page', lastEdit:'page', sel:null,
   customFont:null, customName:'', nextId:1, dirty:false, undo:[], redo:[], typing:false, savedRange:null,
-  def:{font:'Helvetica', size:12, color:'#000000', bold:false, italic:false, wordSpacing:0}
+  def:{font:'Helvetica', size:12, color:'#000000', bold:false, italic:false, wordSpacing:0, lh:1.2}
 };
 
 const $ = id => document.getElementById(id);
@@ -338,6 +339,7 @@ function layoutLayer(p){
   if (p.conv){
     // rotated text kept from the original page
     for (const r of p.skipped){ const c = div('crop'); placeRect(c, r); c._crop = {src:'canvas', r}; c.appendChild(document.createElement('canvas')); p.layer.appendChild(c); }
+    for (const c of p.pageCovers || []){ const el = div('cover'); placeRect(el, c); el.style.background = c.color; p.layer.appendChild(el); }
     // spots that moved pictures leave behind
     for (const o of p.objs) if (o.type === 'gfx'){
       const h = o.holeEl = div('hole'); placeRect(h, holeRect(o)); h.style.background = holeColor(p, o);
@@ -478,6 +480,47 @@ function detectFont(p, it){
 
 function itemCover(it){ return {x:it.x - 1, y:it.base - it.size * 0.92, w:it.w + 2, h:it.size * 1.16}; }
 
+// Box around the actual ink of a piece of text: glyphs can reach outside the box the PDF reports.
+function inkCover(p, it, gapEm = 0, padEm = 0.6){
+  const base = itemCover(it), canvas = p.canvas;
+  if (!canvas) return base;
+  const k = canvas.width / p.vp1.width, s = it.size;
+  const x0 = Math.max(0, Math.floor((it.x - padEm * s) * k)), y0 = Math.max(0, Math.floor((it.base - 1.2 * s) * k));
+  const W = Math.min(canvas.width - x0, Math.ceil((it.w + 2 * padEm * s) * k)), H = Math.min(canvas.height - y0, Math.ceil(1.6 * s * k));
+  if (W <= 2 || H <= 2) return base;
+  let d; try{ d = canvas.getContext('2d').getImageData(x0, y0, W, H).data; }catch(_){ return base; }
+  const bg = commonColor([d]);
+  const ink = (x, y) => { const i = (y * W + x) * 4; return Math.abs(d[i]-bg[0]) + Math.abs(d[i+1]-bg[1]) + Math.abs(d[i+2]-bg[2]) > 80; };
+  const X = v => Math.min(W - 1, Math.max(0, Math.round(v * k) - x0)), Y = v => Math.min(H - 1, Math.max(0, Math.round(v * k) - y0));
+  const rowInk = (y, l, r) => { for (let x = l; x <= r; x++) if (ink(x, y)) return true; return false; };
+  const colInk = (x, t, b) => { for (let y = t; y <= b; y++) if (ink(x, y)) return true; return false; };
+  const cl = X(it.x), cr = X(it.x + it.w), limT = Y(it.base - 1.12 * s), limB = Y(it.base + 0.38 * s);
+  let top = Y(it.base - 0.7 * s), bot = Y(it.base - 0.05 * s);
+  // grow the text band up and down while rows still have ink, then left and right
+  while (top - 1 >= limT && rowInk(top - 1, cl, cr)) top--;
+  while (bot + 1 <= limB && rowInk(bot + 1, cl, cr)) bot++;
+  // step over small gaps (spaces between words) when asked to
+  const gap = Math.round(gapEm * s * k);
+  const grow = (pos, dir) => { for (;;){ let n = 0, hit = -1; while (n <= gap){ const x = pos + dir * (n + 1); if (x < 0 || x > W - 1) break; if (colInk(x, top, bot)){ hit = x; break; } n++; } if (hit < 0) return pos; pos = hit; } };
+  const left = grow(cl, -1), right = grow(cr, 1);
+  const r = {x:(x0 + left - 1.5) / k, y:(y0 + top - 1.5) / k, w:(right - left + 4) / k, h:(bot - top + 4) / k};
+  const ux = Math.min(base.x, r.x), uy = Math.min(base.y, r.y);
+  return {x:ux, y:uy, w:Math.max(base.x + base.w, r.x + r.w) - ux, h:Math.max(base.y + base.h, r.y + r.h) - uy};
+}
+// Is old text still visible after its text was removed from the PDF? (scans with a hidden text layer,
+// text drawn as shapes, protected files): compare the original and text-free renders.
+function textStillVisible(p, r){
+  const a = readPixels(p.canvas, p.vp1.width, r), b = readPixels(p.gcanvas, p.vp1.width, r);
+  if (!a || !b || a.length !== b.length) return !b;
+  const bg = commonColor([a]); let ink = 0, gone = 0;
+  for (let i = 0; i < a.length; i += 4){
+    if (Math.abs(a[i]-bg[0]) + Math.abs(a[i+1]-bg[1]) + Math.abs(a[i+2]-bg[2]) < 80) continue;
+    ink++;
+    if (Math.abs(a[i]-b[i]) + Math.abs(a[i+1]-b[i+1]) + Math.abs(a[i+2]-b[i+2]) > 60) gone++;
+  }
+  return ink > 4 && gone < 0.6 * ink;
+}
+
 function readPixels(canvas, vpw, r){
   if (!canvas) return null;
   const k = canvas.width / vpw;
@@ -616,7 +659,7 @@ function convertItem(p, i, e){
   pushUndo();
   const it = p.items[i];
   it.done = true;
-  const cover = Object.assign(itemCover(it), {src:i});
+  const cover = Object.assign(inkCover(p, it), {src:i});
   const {bg, fg} = sampleColors(p, cover);
   cover.color = bg;
   const o = Object.assign({id:S.nextId++, type:'text', html:esc(it.str), text:it.str, x:it.x, y:0, size:Math.round(it.size * 10) / 10,
@@ -729,11 +772,34 @@ async function convertPage(p){
     pushUndo();
     await buildGfx(p);
     const blocks = buildParagraphs(p);
-    for (const o of blocks) p.objs.push(o);
-    for (const r of p.regions) p.objs.push({id:S.nextId++, type:'gfx', flow:true, x:r.x, y:r.y, w:r.w, h:r.h, x0:r.x, y0:r.y});
     p.conv = true;
-    markDirty();
     await renderCanvas(p);
+    // wherever old text is still visible on the text-free page, cover exactly its ink
+    p.pageCovers = [];
+    // one cover per text line (not per word), so nothing is left between or after words
+    const lines = [];
+    for (const o of blocks) for (const i of o.srcs){
+      const it = p.items[i];
+      const L = lines.find(l => Math.abs(l.base - it.base) < 0.3 * Math.max(l.size, it.size) && it.x < l.x + l.w + 3 * it.size && it.x + it.w > l.x - 3 * it.size);
+      if (L){ const x2 = Math.max(L.x + L.w, it.x + it.w); L.x = Math.min(L.x, it.x); L.w = x2 - L.x; L.size = Math.max(L.size, it.size); }
+      else lines.push({x:it.x, w:it.w, base:it.base, size:it.size});
+    }
+    for (const L of lines){
+      const r = inkCover(p, L, 0.45, 2.5);
+      if (textStillVisible(p, r)){ r.color = toHex(commonColor([readPixels(p.gcanvas, p.vp1.width, r)])); p.pageCovers.push(r); }
+    }
+    const coveredFrac = r => {
+      let a = 0;
+      for (const c of p.pageCovers){
+        const w = Math.min(r.x + r.w, c.x + c.w) - Math.max(r.x, c.x), h = Math.min(r.y + r.h, c.y + c.h) - Math.max(r.y, c.y);
+        if (w > 0 && h > 0) a += w * h;
+      }
+      return a / Math.max(1, r.w * r.h);
+    };
+    for (const o of blocks) p.objs.push(o);
+    // pictures and drawings (shapes that are really old text are left out)
+    for (const r of p.regions) if (coveredFrac(r) < 0.4) p.objs.push({id:S.nextId++, type:'gfx', flow:true, x:r.x, y:r.y, w:r.w, h:r.h, x0:r.x, y0:r.y});
+    markDirty();
     layoutLayer(p);
     for (const o of blocks) o.h = o.h0 = heightOf(o);
     // pictures that sit inside a paragraph (underlines, highlight boxes) travel with it
@@ -1157,6 +1223,7 @@ function currentStyle(){
 
 function syncToolbar(){
   const o = S.sel && S.sel.type === 'text' ? currentStyle() : S.def;
+  $('lhIn').value = +((S.sel && S.sel.type === 'text' ? S.sel.lh : S.def.lh) || LH).toFixed(2);
   $('fontSel').value = o.font; $('sizeIn').value = o.size; $('wsIn').value = (S.sel && S.sel.type === 'text' ? S.sel.wordSpacing : S.def.wordSpacing) || 0;
   $('boldBtn').classList.toggle('on', !!o.bold); $('italBtn').classList.toggle('on', !!o.italic);
   $('colorIn').value = S.sel && S.sel.type === 'rect' ? S.sel.color : o.color;
@@ -1194,7 +1261,7 @@ function applyStyle(patch){
   const o = S.sel;
   if (o && o.type === 'rect'){ if (patch.color){ pushUndo(); o.color = patch.color; o.el.style.background = o.color; markDirty(); } return; }
   if (o && o.type === 'text'){
-    const r = patch.wordSpacing == null && selRange();
+    const r = patch.wordSpacing == null && patch.lh == null && selRange();
     if (r){ styleSelection(o, r, patch); return; }
     pushUndo();
     if (o.flow){
@@ -1389,6 +1456,7 @@ async function save(){
       if (p.conv){
         // the page was edited as a whole: remove its original text for real
         stripPageText(PDFLib, pdf, pg, true);
+        for (const c of p.pageCovers || []) fill(pg, box(p, c), c.color);
         const mv = p.objs.filter(o => o.type === 'gfx' && moved(o));
         for (const o of mv) fill(pg, box(p, holeRect(o)), holeColor(p, o));
         if (mv.length){
@@ -1465,6 +1533,7 @@ document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMod
 $('fontSel').onchange = e => applyStyle({font:e.target.value});
 $('sizeIn').onchange = e => { const v = parseFloat(e.target.value); if (v >= 2 && v <= 300) applyStyle({size:v}); };
 $('wsIn').oninput = e => { const v = parseFloat(e.target.value); if (!isNaN(v) && v >= -50 && v <= 200) applyStyle({wordSpacing:v}); };
+$('lhIn').oninput = e => { const v = parseFloat(e.target.value); if (v >= 0.5 && v <= 5) applyStyle({lh:v}); };
 $('colorIn').oninput = e => { if (!selRange()) applyStyle({color:e.target.value}); };
 $('colorIn').onchange = e => { if (selRange()) applyStyle({color:e.target.value}); };
 $('boldBtn').onclick = () => toggle('bold');

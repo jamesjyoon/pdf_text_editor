@@ -17,14 +17,14 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 - **Undo / redo** — `Ctrl+Z` and `Ctrl+Y` (or `Ctrl+Shift+Z`) for every change: typing, moving, styling, deleting, restoring.
 - **Edit a single line** (*Edit line* mode) — click one line of text and type. Font style, size and color are matched automatically.
 - **Add new text** anywhere on a page, and **whiteout** any area.
-- **Word spacing**, and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
+- **Word spacing**, **line spacing** (× font size, per paragraph — text below moves to make room), and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
 - Move, delete or restore edits; zoom; drag-and-drop to open.
 - Shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+O` open, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Del` delete selection, `Esc` deselect, `P` / `E` / `T` / `W` switch modes.
 
 ## Limitations
 
 - Edited text is written with the standard PDF fonts (Helvetica, Times, Courier) or a font you load; the PDF's own embedded fonts are not reused, so unusual typefaces will look slightly different.
-- Rotated or vertical text is kept but can't be edited. Scanned (image-only) PDFs have no editable text.
+- Rotated or vertical text is kept but can't be edited. Scanned PDFs are editable only if they have an OCR text layer; the scanned words you replace are painted over with the page's background color.
 - In *Edit line* mode, old text is covered rather than removed; use *Edit page* to remove it for real.
 - Very complex drawings (thousands of shapes, such as detailed maps) stay where they are instead of moving with the text.
 
