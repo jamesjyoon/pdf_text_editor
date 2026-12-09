@@ -40,6 +40,8 @@ input[type=color]{width:36px;height:32px;padding:2px;border:1px solid var(--line
 .fbox{position:absolute;border-radius:2px;pointer-events:none}
 .m-check .fbox{pointer-events:auto;cursor:pointer;outline:1.5px solid rgba(37,99,235,.6);background:rgba(37,99,235,.08)}
 .m-check .fbox:hover{background:rgba(37,99,235,.2)}
+.fbox .fin{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;border:1.5px solid var(--accent);background:#fff;color:#000;padding:0 2px;margin:0;font-family:Helvetica,Arial,sans-serif;outline:none;resize:none}
+.fbox .fval{position:absolute;inset:0;padding:0 2px;font-family:Helvetica,Arial,sans-serif;color:#000;white-space:pre;overflow:hidden;display:flex;align-items:center}
 .fbox svg,.obj.mark svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .obj.mark{position:absolute}
 .m-check .obj.mark{cursor:pointer}
@@ -102,7 +104,7 @@ body.busy #busy{display:flex}
     <button data-mode="edit" title="Click a single line of text to edit just that line (E)">✎ Edit line</button>
     <button data-mode="add" title="Click anywhere on a page to add new text (T)">T+ Add text</button>
     <button data-mode="white" title="Drag to cover / erase an area (W)">▭ Whiteout</button>
-    <button data-mode="check" title="Tick checkboxes, e.g. on USCIS forms: click a box to check it, click again to clear it (C)">☑ Check</button>
+    <button data-mode="check" title="Fill in forms such as USCIS forms: tick checkboxes, type in text fields, pick from lists; click a printed box to mark it (C)">☑ Fill form</button>
     <select id="markSel" title="Mark drawn in printed boxes (form checkboxes use the form's own mark)"><option value="check">✓</option><option value="x">✗</option><option value="fill">■</option></select>
   </div>
   <div class="grp">
@@ -235,7 +237,7 @@ const HINTS = {
   page:'Edit page: click any text · Enter = new paragraph, Shift+Enter = new line · Alt+Shift+↑/↓ moves a paragraph or picture · select words to style them · Ctrl+Z undo',
   edit:'Edit line: click a single line to change it · drag the ⠿ tab to move · × deletes · ↺ restores the original',
   add:'Add text: click anywhere on a page to place a new text box',
-  check:'Check: click a checkbox to tick it, click again to clear it · blue boxes are the form\'s own checkboxes (filled in for real) · for printed boxes pick ✓ ✗ or ■',
+  check:'Fill form: blue boxes are the form\'s own fields · click a checkbox to tick or clear it · click a text field to type (Enter or click away to finish) · for printed boxes pick ✓ ✗ or ■ and click inside',
   white:'Whiteout: drag a rectangle to cover/erase an area · drag the corner to resize'
 };
 const BULLET = /^\s*([•●○■□▪◦‣∙·\-–—*]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])\s/;
@@ -306,7 +308,7 @@ async function openFile(file){
     await renderAll();
     viewer.scrollTop = 0;
     updateStatus(); syncToolbar();
-    if (S.locked) setTimeout(lockedNote, 50);
+    if (S.locked){ if (S.canFill && S.pages.some(p => p.boxes.length)) setMode('check'); setTimeout(lockedNote, 50); }
   }catch(err){
     console.error(err);
     alert('Could not open this PDF:\n' + (err && err.message || err));
@@ -377,6 +379,7 @@ function layoutLayer(p){
   for (const o of p.objs) if (o.type === 'rect') p.layer.appendChild(makeRectEl(p, o));
   for (const o of p.objs) if (o.type === 'mark') p.layer.appendChild(makeMarkEl(p, o));
   for (const b of p.boxes || []){
+    if (b.kind !== 'check'){ p.layer.appendChild(makeFieldEl(p, b)); continue; }
     const d = div('fbox'); placeRect(d, b);
     d.title = (b.radio ? 'Option' : 'Checkbox') + (b.name ? ': ' + b.name.split('.').pop().replace(/\[\d+\]/g, '') : '');
     // pages edited as a whole show the text-free copy, so draw the tick here
@@ -1195,6 +1198,7 @@ function layerDown(e, p){
     markDirty(); layoutLayer(p);
     return;
   }
+  if (S.locked && (S.mode === 'add' || S.mode === 'white')){ e.preventDefault(); lockedNote(); return; }
   if (S.mode === 'add'){
     e.preventDefault();
     pushUndo();
@@ -1688,15 +1692,67 @@ async function formBoxes(page, vp1){
   try{ annots = await page.getAnnotations({intent:'display'}); }catch(_){}
   const out = [];
   for (const a of annots){
-    if (a.annotationType !== 20 /* widget */ || a.fieldType !== 'Btn' || !(a.checkBox || a.radioButton) || a.readOnly || a.hidden) continue;
+    if (a.annotationType !== 20 /* widget */ || a.readOnly || a.hidden) continue;
     const r = vp1.convertToViewportRectangle(a.rect);
     const x = Math.min(r[0], r[2]), y = Math.min(r[1], r[3]), w = Math.abs(r[2] - r[0]), h = Math.abs(r[3] - r[1]);
     if (w < 2 || h < 2) continue;
-    const on = a.radioButton ? a.buttonValue : a.exportValue;
-    out.push({id:a.id, name:a.fieldName || '', radio:!!a.radioButton, x, y, w, h,
-              init:a.radioButton ? a.fieldValue != null && a.fieldValue === on : !!a.fieldValue && a.fieldValue !== 'Off'});
+    const name = a.fieldName || '';
+    if (a.fieldType === 'Btn' && (a.checkBox || a.radioButton)){
+      const on = a.radioButton ? a.buttonValue : a.exportValue;
+      out.push({id:a.id, kind:'check', name, radio:!!a.radioButton, x, y, w, h,
+                init:a.radioButton ? a.fieldValue != null && a.fieldValue === on : !!a.fieldValue && a.fieldValue !== 'Off'});
+    } else if (a.fieldType === 'Tx' && !/barcode/i.test(name) && !a.password){
+      // (page barcodes are fields too; they are left alone)
+      out.push({id:a.id, kind:'text', name, x, y, w, h, multi:!!a.multiLine, maxLen:a.maxLen || 0, comb:!!a.comb,
+                init:typeof a.fieldValue === 'string' ? a.fieldValue : ''});
+    } else if (a.fieldType === 'Ch' && a.combo && Array.isArray(a.options)){
+      const v = Array.isArray(a.fieldValue) ? a.fieldValue[0] : a.fieldValue;
+      out.push({id:a.id, kind:'choice', name, x, y, w, h, options:a.options.map(o => ({v:o.exportValue, t:o.displayValue})), init:v || ''});
+    }
   }
   return out;
+}
+// A form text field or list: click (in Fill form mode) to type or choose
+function makeFieldEl(p, b){
+  const d = div('fbox ftext'); placeRect(d, b);
+  d.title = (b.kind === 'choice' ? 'List' : 'Text field') + (b.name ? ': ' + b.name.split('.').pop().replace(/\[\d+\]/g, '') : '');
+  const fs = Math.max(6, Math.min(b.multi ? 11 : b.h * 0.62, 14)) * S.scale;
+  // pages edited as a whole show the text-free copy, so show the value here
+  if (p.conv && boxValue(p, b)){ const v = div('fval'); v.style.fontSize = fs + 'px'; v.textContent = boxValue(p, b); d.appendChild(v); }
+  d.addEventListener('pointerdown', e => { if (S.mode === 'check') e.stopPropagation(); });
+  d.addEventListener('click', e => {
+    if (S.mode !== 'check' || d.querySelector('.fin')) return;
+    e.stopPropagation();
+    if (S.locked && !S.canFill){ lockedNote(); return; }
+    let inp;
+    if (b.kind === 'choice'){
+      inp = document.createElement('select');
+      for (const o of [{v:'', t:''}, ...b.options]){ const op = document.createElement('option'); op.value = o.v; op.textContent = o.t; inp.appendChild(op); }
+    } else {
+      inp = document.createElement(b.multi ? 'textarea' : 'input');
+      if (b.maxLen) inp.maxLength = b.maxLen;
+    }
+    inp.className = 'fin'; inp.style.fontSize = fs + 'px';
+    inp.value = boxValue(p, b) || '';
+    let done = false;
+    const finish = keep => {
+      if (done) return; done = true;
+      const v = inp.value;
+      inp.remove();
+      if (keep && v !== (boxValue(p, b) || '')){ pushUndo(); setBox(p, b, v); markDirty(); syncFields(); }
+      else layoutLayer(p);
+    };
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') finish(false);
+      else if (e.key === 'Enter' && !(b.multi && e.shiftKey) && !b.multi) finish(true);
+      else if (e.key === 'Tab'){ e.preventDefault(); finish(true); }
+    });
+    inp.addEventListener('change', () => { if (b.kind === 'choice') finish(true); });
+    inp.addEventListener('blur', () => finish(true));
+    d.appendChild(inp); inp.focus(); if (inp.select) inp.select();
+  });
+  return d;
 }
 function boxValue(p, b){ const f = p.objs.find(o => o.type === 'field' && o.ann === b.id); return f ? f.value : b.init; }
 function setBox(p, b, v){
@@ -1709,7 +1765,7 @@ async function toggleBox(p, b){
   pushUndo();
   const v = !boxValue(p, b);
   // option buttons: choosing one clears the others of the same question
-  if (b.radio && v) for (const q of S.pages) for (const c of q.boxes) if (c.radio && c !== b && c.name === b.name && boxValue(q, c)) setBox(q, c, false);
+  if (b.radio && v) for (const q of S.pages) for (const c of q.boxes) if (c.kind === 'check' && c.radio && c !== b && c.name === b.name && boxValue(q, c)) setBox(q, c, false);
   setBox(p, b, v);
   markDirty(); updateStatus();
   await syncFields();
@@ -1724,9 +1780,9 @@ async function syncFields(){
     for (const b of p.boxes){
       const f = p.objs.find(o => o.type === 'field' && o.ann === b.id);
       if (f) st.setValue(b.id, {value:f.value}); else if (st.has && st.has(b.id) && st.remove) st.remove(b.id);
-      sig += f ? (f.value ? 1 : 0) : '-';
+      sig += (f ? JSON.stringify(f.value) : '-') + '|';
     }
-    if (sig !== (p.fieldSig || p.boxes.map(() => '-').join(''))){ p.fieldSig = sig; jobs.push(renderPageTo(p, p.page, 'canvas')); layoutLayer(p); }
+    if (sig !== (p.fieldSig || p.boxes.map(() => '-|').join(''))){ p.fieldSig = sig; jobs.push(renderPageTo(p, p.page, 'canvas')); layoutLayer(p); }
   }
   await Promise.all(jobs);
 }
@@ -1796,7 +1852,14 @@ function textRuns(o, p){
 async function save(){
   if (!S.doc) return;
   const hasFields = S.pages.some(p => p.objs.some(o => o.type === 'field'));
-  if (S.locked && !(hasFields && S.canFill)){ lockedNote(); return; }
+  if (S.locked){
+    if (!S.canFill){ lockedNote(); return; }
+    if (!hasFields){
+      alert('Nothing to save yet.\n\nThis form is protected, so only its own fields can be filled in: use ☑ Fill form (key C), ' +
+            'click the blue boxes to tick checkboxes or type in text fields, then Save.');
+      setMode('check'); return;
+    }
+  }
   if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
   busy(true);
   try{
@@ -1815,8 +1878,8 @@ async function save(){
         const w = pdf.context.lookup(PDFLib.PDFRef.of(+m[1], +(m[2] || 0)));
         if (!(w instanceof PDFLib.PDFDict)) continue;
         const parent = w.lookup(PDFLib.PDFName.of('Parent'));
-        const as = w.get(PDFLib.PDFName.of('AS'));
-        if (parent instanceof PDFLib.PDFDict && !w.has(PDFLib.PDFName.of('T')) && as) parent.set(PDFLib.PDFName.of('V'), as);
+        const val = bx.kind === 'check' ? w.get(PDFLib.PDFName.of('AS')) : w.get(PDFLib.PDFName.of('V'));
+        if (parent instanceof PDFLib.PDFDict && !w.has(PDFLib.PDFName.of('T')) && val) parent.set(PDFLib.PDFName.of('V'), val);
       }catch(err){ console.warn('checkbox', bx.name, err); }
     }
     let custom = null;
@@ -1909,8 +1972,8 @@ function updateStatus(){
 }
 function lockedNote(){
   if (S.canFill && S.pages.some(p => p.boxes.length))
-    return alert('This form is protected with a permissions password. Its own form fields can still be filled in:\n\n' +
-                 'use ☑ Check to tick its checkboxes (blue boxes), then Save. Other changes to the text are not allowed by the file.');
+    return alert('This form is protected with a permissions password, so its printed text can\'t be changed — but its own form fields can be filled in.\n\n' +
+                 'Use ☑ Fill form (key C): the blue boxes are the form\'s fields. Click a checkbox to tick it, click a text field to type in it, then Save.');
   alert('This PDF is protected with a permissions (owner) password, so it can only be viewed here: ' +
         'its contents are encrypted and the editor cannot remove or change the text or save it.\n\n' +
         'If you are allowed to edit it, open it in a PDF app with the password and save an unprotected copy, ' +
