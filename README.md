@@ -25,7 +25,7 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 
 ## Limitations
 
-- Edited text is written with the standard PDF fonts (Helvetica, Times, Courier) or a font you load; the PDF's own embedded fonts are not reused, so unusual typefaces will look slightly different.
+- Edited text is saved with the PDF's own font (listed as *(original)* in the font menu) when that font contains every letter of a word. Embedded fonts often hold only the letters the document already used, so a word with a new letter falls back to the closest standard font (Helvetica, Times or Courier). On screen, the editor shows a similar system font.
 - Rotated or vertical text is kept but can't be edited. Scanned PDFs are editable only if they have an OCR text layer; the scanned words you replace are painted over with the page's background color.
 - PDFs protected with a permissions (owner) password are encrypted and can only be viewed (except ticking their own form checkboxes when the file allows form filling); save an unprotected copy (with the author's permission) to edit it.
 - Text inside embedded forms (XObjects) edited in *Edit line* mode is covered rather than deleted.

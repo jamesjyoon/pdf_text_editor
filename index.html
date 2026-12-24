@@ -291,6 +291,8 @@ async function openBytes(buf, name){
   busy(true);
   try{
     if (S.doc) S.doc.destroy();
+    for (const k of Object.keys(FONTS)) if (k.startsWith('pdf:')) delete FONTS[k];
+    for (const op of [...$('fontSel').options]) if (op.value.startsWith('pdf:')) op.remove();
     Object.assign(S, {bytes:buf, doc, libDoc:null, name, only, pages:[], sel:null, multi:new Set(), locked:false, dirty:false, undo:[], redo:[]});
     pagesEl.innerHTML = '';
     $('empty').style.display = 'none';
@@ -541,13 +543,33 @@ function makeGfxEl(p, o){
 
 /* ======================= fonts & colors ======================= */
 function detectFont(p, it){
-  let name = '';
-  try{ const f = p.page.commonObjs.get(it.fontName); name = (f && f.name) || ''; }catch(_){}
+  let name = '', fo = null;
+  try{ fo = p.page.commonObjs.get(it.fontName); name = (fo && fo.name) || ''; }catch(_){}
   const probe = (name + ' ' + it.family).toLowerCase();
   let font = 'Helvetica';
   if (/courier|mono/.test(probe)) font = 'Courier';
-  else if (/times|roman|georgia|garamond|minion|cambria|palatino|book|(^|[^-])serif/.test(probe) && !/sans/.test(probe)) font = 'Times';
-  return {font, bold:/bold|black|heavy|semibold|demi/i.test(name), italic:/italic|oblique/i.test(name)};
+  else if (/times|roman|georgia|garamond|minion|cambria|palatino|book|baskerville|century|caslon|bodoni|didot|charter|cmr\d|(^|[^-])serif/.test(probe) && !/sans/.test(probe)) font = 'Times';
+  const bold = /bold|black|heavy|semibold|demi/i.test(name) || !!(fo && (fo.bold || fo.black)), italic = /italic|oblique/i.test(name) || !!(fo && fo.italic);
+  // the PDF's own (embedded) font: offered as a font choice, and used when saving
+  const key = name && !(fo && fo.isType3Font) ? registerPdfFont(name, font, bold, italic) : null;
+  return {font:key || font, bold, italic};
+}
+// "AAAAAA+TimesNewRomanPS-BoldMT" -> "TimesNewRoman"
+function fontBase(name){
+  let b = name.replace(/^[A-Z]{6}\+/, '').split(/[-,]/)[0].replace(/(PSMT|PS|MT)$/, '');
+  b = b.replace(/(Bold|Italic|Oblique|Regular|Roman|Semibold|SemiBold|Light|Medium|Black)+$/, '') || b;
+  return b.replace(/[^A-Za-z0-9]/g, '') || 'Font';
+}
+function registerPdfFont(name, gen, bold, italic){
+  const base = fontBase(name), key = 'pdf:' + base;
+  if (!FONTS[key]){
+    FONTS[key] = {css:`"pdfsrc-${base}", ` + FONTS[gen].css, std:FONTS[gen].std, gen, base, faces:{}};
+    const op = document.createElement('option'); op.value = key; op.textContent = base + ' (original)';
+    $('fontSel').insertBefore(op, $('fontSel').firstChild);
+  }
+  const fi = (bold ? 1 : 0) + (italic ? 2 : 0);
+  if (!FONTS[key].faces[fi]) FONTS[key].faces[fi] = name;
+  return key;
 }
 
 function itemCover(it){ return {x:it.x - 1, y:it.base - it.size * 0.92, w:it.w + 2, h:it.size * 1.16}; }
@@ -659,6 +681,8 @@ function textWidth(o, s){
 }
 function fontKeyOf(family){
   if (/PDFEditCustom/.test(family)) return 'Custom';
+  const m = /pdfsrc-([A-Za-z0-9]+)/.exec(family);
+  if (m && FONTS['pdf:' + m[1]]) return 'pdf:' + m[1];
   if (/Courier/i.test(family)) return 'Courier';
   if (/Times/i.test(family)) return 'Times';
   return 'Helvetica';
@@ -1839,6 +1863,83 @@ function findDrawnBox(p, x, y){
   return {x:(x0 + cx - l) / k, y:(y0 + cy - t) / k, w, h};
 }
 
+/* ===== writing edited text with the PDF's own font ===== */
+// Reverse of a ToUnicode map: text character -> character code (hex)
+function parseToUnicode(txt){
+  const map = new Map();
+  const u16 = h => { if (h.length <= 2) return String.fromCharCode(parseInt(h, 16)); let s = ''; for (let i = 0; i + 4 <= h.length; i += 4) s += String.fromCharCode(parseInt(h.substr(i, 4), 16)); return s; };
+  const put = (str, code) => { if (str && !map.has(str)) map.set(str, code); };
+  for (const blk of txt.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
+    for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>/g)) put(u16(m[2]), m[1].toUpperCase());
+  for (const blk of txt.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
+    for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F]*>|\[[^\]]*\])/g)){
+      const lo = parseInt(m[1], 16), hi = parseInt(m[2], 16), w = m[1].length;
+      if (hi - lo > 65535) continue;
+      const hex = c => c.toString(16).toUpperCase().padStart(w, '0');
+      if (m[3][0] === '['){ [...m[3].matchAll(/<([0-9a-fA-F]*)>/g)].forEach((d, k) => put(u16(d[1]), hex(lo + k))); }
+      else {
+        const d = m[3].slice(1, -1); if (!d) continue;
+        const head = d.slice(0, -4), last = parseInt(d.slice(-4), 16);
+        for (let c = lo; c <= hi; c++) put(u16(head + (last + c - lo).toString(16).padStart(4, '0')), hex(c));
+      }
+    }
+  return map;
+}
+// The page's font resource with this PostScript name, and a way to encode text for it (null if not usable)
+function pageFontEncoder(L, doc, pg, wanted){
+  const cache = pg._fontEnc || (pg._fontEnc = new Map());
+  if (cache.has(wanted)) return cache.get(wanted);
+  let found = null;
+  try{
+    pg.node.normalize();
+    const fonts = pg.node.normalizedEntries().Font;
+    const strip = n => n.replace(/^\//, '').replace(/^[A-Z]{6}\+/, '');
+    for (const [resName, ref] of fonts ? fonts.entries() : []){
+      const fd = doc.context.lookup(ref);
+      if (!(fd instanceof L.PDFDict)) continue;
+      const bf = fd.get(L.PDFName.of('BaseFont'));
+      if (!bf || strip(bf.decodeText ? bf.decodeText() : String(bf)) !== strip(wanted)) continue;
+      const sub = String(fd.get(L.PDFName.of('Subtype')) || '');
+      if (/Type3/.test(sub)) continue;
+      const enc = fd.get(L.PDFName.of('Encoding'));
+      if (/Type0/.test(sub) && enc && /-V$/.test(String(enc))) continue; // vertical text
+      let map = null;
+      const tu = fd.lookup(L.PDFName.of('ToUnicode'));
+      if (tu instanceof L.PDFStream){
+        const raw = tu instanceof L.PDFRawStream ? L.decodePDFRawStream(tu).decode() : tu.getContents();
+        let t = ''; for (let i = 0; i < raw.length; i++) t += String.fromCharCode(raw[i]);
+        map = parseToUnicode(t);
+      } else if (!/Type0/.test(sub) && (!enc || /WinAnsi|Standard/.test(String(enc)))){
+        map = new Map(); for (let c = 32; c < 127; c++) map.set(String.fromCharCode(c), c.toString(16).toUpperCase().padStart(2, '0'));
+        if (/WinAnsi/.test(String(enc))){
+          for (let c = 0xA0; c <= 0xFF; c++) map.set(String.fromCharCode(c), c.toString(16).toUpperCase());
+          '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ'.split('').forEach((ch, k) => map.set(ch, [0x80,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x8B,0x8C,0x8E,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9A,0x9B,0x9C,0x9E,0x9F][k].toString(16).toUpperCase()));
+        }
+      }
+      if (!map || !map.size) continue;
+      found = {resName, encode:text => { let h = ''; for (const ch of text){ const c = map.get(ch); if (c == null) return null; h += c; } return h; }};
+      break;
+    }
+  }catch(err){ console.warn('font', wanted, err); }
+  cache.set(wanted, found);
+  return found;
+}
+// Draw a run of edited text with the original font; false if the font is missing or lacks a character
+function drawWithOriginalFont(L, doc, pg, run, x, y, rot){
+  const F = FONTS[run.st.font];
+  if (!F || !F.base) return false;
+  const name = F.faces[(run.st.bold ? 1 : 0) + (run.st.italic ? 2 : 0)];
+  if (!name) return false;
+  const fe = pageFontEncoder(L, doc, pg, name);
+  const hex = fe && fe.encode(run.text);
+  if (!hex) return false;
+  const c = hexToRgb(run.st.color), a = rot * Math.PI / 180;
+  pg.pushOperators(L.pushGraphicsState(), L.setFillingRgbColor(c.red, c.green, c.blue), L.beginText(),
+    L.setFontAndSize(fe.resName, run.st.size), L.setTextMatrix(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x, y),
+    L.showText(L.PDFHexString.of(hex)), L.endText(), L.popGraphicsState());
+  return true;
+}
+
 /* ======================= saving ======================= */
 function hexToRgb(h){
   const n = parseInt(h.slice(1), 16);
@@ -1967,6 +2068,7 @@ async function save(){
       for (const o of p.objs){
         if (o.type !== 'text' || !o.text || !o.el) continue;
         for (const run of textRuns(o, p)){
+          { const [x, y] = pt(p, run.x, run.base); if (drawWithOriginalFont(PDFLib, pdf, pg, run, x, y, rot)) continue; }
           const font = await fontFor(run.st);
           let f = font;
           try{ f.encodeText(run.text); }
