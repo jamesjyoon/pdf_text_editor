@@ -79,6 +79,16 @@ body:not(.m-edit):not(.m-page) .ti{pointer-events:none}
 .pagebar:hover{opacity:1}
 .pagebar button{height:26px;font-size:12px;padding:0 8px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15)}
 #empty{position:absolute;inset:24px;display:flex;align-items:center;justify-content:center}
+.modal{position:fixed;inset:0;z-index:100;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.dlg{background:var(--panel,#fff);color:var(--text,#111);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.3);padding:18px 20px;max-width:880px;width:100%;max-height:90vh;display:flex;flex-direction:column;gap:10px}
+.dlg h3{margin:0;font-size:17px}.dlg p{margin:0;color:var(--muted);font-size:13px}
+.dlg .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dlg .row input{width:64px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px;overflow:auto;padding:4px}
+.thumb{cursor:pointer;border:2px solid transparent;border-radius:6px;padding:4px;text-align:center;font-size:12px;color:var(--muted)}
+.thumb:hover,.thumb.on{border-color:var(--accent)}
+.thumb .tc{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);aspect-ratio:.77;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:4px}
+.thumb canvas{width:100%;height:auto;display:block}
 #drop{border:2px dashed #b7bdc8;border-radius:14px;padding:48px 40px;text-align:center;background:rgba(255,255,255,.6);max-width:520px}
 #drop h2{margin:0 0 8px;font-size:20px}
 #drop p{margin:6px 0;color:var(--muted)}
@@ -94,6 +104,7 @@ body.busy #busy{display:flex}
     <span class="brand">PDF Text Editor</span>
     <button id="openBtn" title="Open a PDF (or drag one onto the window)">Open PDF</button>
     <input id="fileIn" type="file" accept="application/pdf,.pdf" hidden>
+    <button id="pagesBtn" title="Choose one page of this PDF to edit, or open all pages">Pages…</button>
   </div>
   <div class="grp">
     <button id="undoBtn" class="icon" title="Undo (Ctrl+Z)">↶</button>
@@ -258,15 +269,33 @@ const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;'
 async function openFile(file){
   if (!file) return;
   if (S.dirty && !confirm('Discard unsaved changes and open another file?')) return;
+  const buf = new Uint8Array(await file.arrayBuffer());
+  await openBytes(buf, file.name.replace(/\.pdf$/i,'') || 'document');
+}
+// Choose another page (or all pages) of the open PDF
+async function choosePages(){
+  if (!S.doc) return;
+  if (S.dirty && !confirm('Discard unsaved changes and choose other pages?')) return;
+  await openBytes(S.bytes, S.name);
+}
+async function openBytes(buf, name){
+  let doc;
+  try{ doc = await pdfjsLib.getDocument({data: buf.slice()}).promise; }
+  catch(err){ console.error(err); alert('Could not open this PDF:\n' + (err && err.message || err)); return; }
+  // a PDF with several pages: open just one page, or all of them
+  let only = null;
+  if (doc.numPages > 1){
+    only = await pickPage(doc);
+    if (only === undefined){ doc.destroy(); return; }
+  }
   busy(true);
   try{
-    const buf = new Uint8Array(await file.arrayBuffer());
-    const doc = await pdfjsLib.getDocument({data: buf.slice()}).promise;
     if (S.doc) S.doc.destroy();
-    Object.assign(S, {bytes:buf, doc, libDoc:null, name:file.name.replace(/\.pdf$/i,'') || 'document', pages:[], sel:null, multi:new Set(), locked:false, dirty:false, undo:[], redo:[]});
+    Object.assign(S, {bytes:buf, doc, libDoc:null, name, only, pages:[], sel:null, multi:new Set(), locked:false, dirty:false, undo:[], redo:[]});
     pagesEl.innerHTML = '';
     $('empty').style.display = 'none';
     for (let i = 1; i <= doc.numPages; i++){
+      if (only != null && i - 1 !== only) continue;
       const page = await doc.getPage(i);
       const vp1 = page.getViewport({scale:1});
       const tc = await page.getTextContent();
@@ -1851,6 +1880,8 @@ function textRuns(o, p){
 
 async function save(){
   if (!S.doc) return;
+  let scope = 'all';
+  if (S.only != null && !S.locked){ scope = await askSaveScope(); if (!scope) return; }
   const hasFields = S.pages.some(p => p.objs.some(o => o.type === 'field'));
   if (S.locked){
     if (!S.canFill){ lockedNote(); return; }
@@ -1955,7 +1986,13 @@ async function save(){
       return;
     }
     // keep the form's own field looks (rebuilding them fails on many real forms, e.g. a field with only a "down" look)
-    download(await pdf.save({updateFieldAppearances:false}));
+    if (scope === 'page'){
+      // a new PDF that holds just the edited page
+      const one = await PDFDocument.create();
+      const [cp] = await one.copyPages(pdf, [S.only]);
+      one.addPage(cp);
+      download(await one.save(), '-page' + (S.only + 1));
+    } else download(await pdf.save({updateFieldAppearances:false}));
   }catch(err){
     console.error(err);
     alert('Saving failed:\n' + (err && err.message || err));
@@ -1967,7 +2004,7 @@ function markDirty(){ S.dirty = true; updateStatus(); }
 function updateStatus(){
   if (!S.doc){ $('status').textContent = 'No file loaded'; return; }
   const n = S.pages.reduce((a, p) => a + p.objs.filter(o => o.type !== 'gfx').length, 0);
-  $('status').textContent = `${S.name}.pdf · ${S.doc.numPages} page${S.doc.numPages > 1 ? 's' : ''} · ${n} edit${n === 1 ? '' : 's'}` +
+  $('status').textContent = `${S.name}.pdf · ` + (S.only != null ? `page ${S.only + 1} of ${S.doc.numPages}` : `${S.doc.numPages} page${S.doc.numPages > 1 ? 's' : ''}`) + ` · ${n} edit${n === 1 ? '' : 's'}` +
     (S.dirty ? ' · unsaved' : '') + (S.customName ? ' · font: ' + S.customName : '');
 }
 function lockedNote(){
@@ -1979,10 +2016,74 @@ function lockedNote(){
         'If you are allowed to edit it, open it in a PDF app with the password and save an unprotected copy, ' +
         'or ask the author for one, then open that copy here.');
 }
-function download(out){
+/* ===== choosing one page ===== */
+function modal(html){
+  const ov = div('modal'); ov.innerHTML = '<div class="dlg">' + html + '</div>';
+  document.body.appendChild(ov);
+  return ov;
+}
+// Resolves to a page index, null for all pages, or undefined if cancelled
+function pickPage(doc){
+  return new Promise(resolve => {
+    const n = doc.numPages;
+    const ov = modal(`<h3>Which page do you want to edit?</h3>
+      <p>This PDF has ${n} pages. Click a page to open only that page, or open all of them.</p>
+      <div class="row"><label>Page <input id="pgNum" type="number" min="1" max="${n}" value="1"></label>
+        <button id="pgOne" class="primary">Open this page</button><button id="pgAll">Open all ${n} pages</button><button id="pgCancel">Cancel</button></div>
+      <div class="thumbs"></div>`);
+    const thumbs = ov.querySelector('.thumbs');
+    const done = v => { obs.disconnect(); ov.remove(); window.removeEventListener('keydown', key, true); resolve(v); };
+    const key = e => { if (e.key === 'Escape'){ e.stopPropagation(); done(undefined); } else if (e.key === 'Enter' && e.target.id === 'pgNum'){ e.preventDefault(); pick(); } };
+    window.addEventListener('keydown', key, true);
+    const pick = () => { const v = parseInt(ov.querySelector('#pgNum').value, 10); if (v >= 1 && v <= n) done(v - 1); else ov.querySelector('#pgNum').focus(); };
+    ov.querySelector('#pgOne').onclick = pick;
+    ov.querySelector('#pgAll').onclick = () => done(null);
+    ov.querySelector('#pgCancel').onclick = () => done(undefined);
+    ov.addEventListener('pointerdown', e => { if (e.target === ov) done(undefined); });
+    // page previews, drawn as they scroll into view
+    const obs = new IntersectionObserver(entries => {
+      for (const en of entries){
+        if (!en.isIntersecting || en.target._drawn) continue;
+        en.target._drawn = true; obs.unobserve(en.target);
+        const i = +en.target.dataset.i;
+        doc.getPage(i).then(pg => {
+          const vp0 = pg.getViewport({scale:1}), vp = pg.getViewport({scale:Math.min(2, 240 / vp0.width)});
+          const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+          return pg.render({canvasContext:c.getContext('2d'), viewport:vp}).promise.then(() => { const box = en.target.querySelector('.tc'); box.textContent = ''; box.style.aspectRatio = vp.width + '/' + vp.height; box.appendChild(c); });
+        }).catch(() => {});
+      }
+    }, {root:thumbs, rootMargin:'200px'});
+    for (let i = 1; i <= n; i++){
+      const t = div('thumb'); t.dataset.i = i;
+      t.innerHTML = '<div class="tc">…</div>Page ' + i;
+      t.onclick = () => done(i - 1);
+      t.onmouseenter = () => { ov.querySelector('#pgNum').value = i; };
+      thumbs.appendChild(t); obs.observe(t);
+    }
+    ov.querySelector('#pgNum').focus();
+  });
+}
+// Ask how to save when only one page was opened: resolves to 'all', 'page' or null
+function askSaveScope(){
+  return new Promise(resolve => {
+    const pn = S.only + 1, n = S.doc.numPages;
+    const ov = modal(`<h3>Save page ${pn}</h3>
+      <p>You opened only page ${pn} of ${n}. Save the whole document with this page edited, or a PDF of just this page?</p>
+      <div class="row"><button id="svAll" class="primary">Whole document (${n} pages)</button><button id="svOne">Only page ${pn}</button><button id="svCancel">Cancel</button></div>`);
+    const done = v => { ov.remove(); window.removeEventListener('keydown', key, true); resolve(v); };
+    const key = e => { if (e.key === 'Escape'){ e.stopPropagation(); done(null); } };
+    window.addEventListener('keydown', key, true);
+    ov.querySelector('#svAll').onclick = () => done('all');
+    ov.querySelector('#svOne').onclick = () => done('page');
+    ov.querySelector('#svCancel').onclick = () => done(null);
+    ov.querySelector('#svAll').focus();
+  });
+}
+
+function download(out, suffix){
   const url = URL.createObjectURL(new Blob([out], {type:'application/pdf'}));
   const a = document.createElement('a');
-  a.href = url; a.download = S.name + '-edited.pdf';
+  a.href = url; a.download = S.name + (suffix || '') + '-edited.pdf';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   S.dirty = false; updateStatus();
@@ -1990,6 +2091,7 @@ function download(out){
 function busy(on){ document.body.classList.toggle('busy', on); }
 
 $('openBtn').onclick = () => $('fileIn').click();
+$('pagesBtn').onclick = choosePages;
 $('fileIn').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('fontBtn').onclick = () => $('fontIn').click();
 $('fontIn').onchange = e => { loadFont(e.target.files[0]); e.target.value = ''; };
