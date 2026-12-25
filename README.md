@@ -1,4 +1,4 @@
-# PDF Text Editor
+# PDF Editor
 
 A single-file PDF text editor that runs entirely in your browser. Download `pdf-text-editor.html` and double-click it — no install, no server, and your PDFs never leave your computer. All libraries are bundled inside the file, so it works offline.
 
@@ -18,6 +18,11 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 - **Edit a single line** (*Edit line* mode) — click a line and the whole line becomes editable, keeping its bold/italic/colored words. The old line is deleted from the saved PDF, not just covered.
 - **Open just one page** — when a PDF has several pages, a picker shows them all: click one to load and edit only that page (or open all pages). *Pages…* switches to another page. Saving then offers the whole document with that page edited, or a PDF of just that page.
 - **Add new text** anywhere on a page, and **whiteout** any area.
+- **Highlight** (key `H`): drag over text; the color box sets the color.
+- **Draw** (key `D`) freehand with a pen; the color box sets its color and the size box its width.
+- **Insert pictures** (*🖼 Image…*, PNG or JPG) and **sign** (*✍ Sign…*): draw your signature with a mouse, finger or pen, then click where it goes. The last signature is kept in your browser for reuse. Pictures can be moved, resized (proportions kept) and deleted.
+- **Organize pages** (*Organize…*): rotate, reorder, delete, insert blank pages, and **merge** pages from other PDFs. Form fields keep working.
+- **Find** text (`Ctrl+F`): Enter goes to the next match, Shift+Enter to the previous one.
 - **Fill in forms** such as USCIS forms (*☑ Fill form* mode, key `C`): the form's own fields are shown in blue — click a checkbox to tick or clear it, click a text field to type in it, or pick from a list. Values are written into the form the way Acrobat or Firefox would (including its XFA data and page barcodes), also on forms protected with a password that allows filling; such forms open straight in this mode. For printed or scanned boxes, pick ✓, ✗ or ■ and click inside the box.
 - **Word spacing**, **line spacing** (× font size; the dropdown next to it applies it to *this paragraph*, *this page* or the *whole document*; Shift/Ctrl+click adds more paragraphs — text below moves to make room), and **custom fonts** — load a `.ttf`/`.otf` font for Korean, Chinese, Japanese and other non-Latin text.
 - Move, delete or restore edits; zoom; drag-and-drop to open.
