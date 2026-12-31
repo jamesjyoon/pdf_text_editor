@@ -16,7 +16,11 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 - **Original text is really removed** on pages edited with *Edit page*, not just covered, so it can't be copied or found by search in the saved file. Rotated or vertical text that can't be edited is kept in place.
 - **Undo / redo** — `Ctrl+Z` and `Ctrl+Y` (or `Ctrl+Shift+Z`) for every change: typing, moving, styling, deleting, restoring.
 - **Edit a single line** (*Edit line* mode) — click a line and the whole line becomes editable, keeping its bold/italic/colored words. The old line is deleted from the saved PDF, not just covered.
-- **Open just one page** — when a PDF has several pages, a picker shows them all: click one to load and edit only that page (or open all pages). *Pages…* switches to another page. Saving then offers the whole document with that page edited, or a PDF of just that page.
+- **Choose which pages to edit** — when a PDF has several pages, a picker shows them all: click one or more (Shift+click for a range), type `1-3, 5`, or open every page. *Pages…* changes the selection later. Saving then offers the whole document with your edits, or a PDF of just those pages.
+- **Compress** (*Compress…*): make the file smaller, for all pages or only some.
+  - **Size:** best quality, medium, small, or *no larger than* a size you type (KB or MB); the best quality that fits is used.
+  - **Color:** color, black and white with shades of gray, or pure black and white (like a fax).
+  - Text, links and form fields are kept: only pictures are shrunk. Pure black and white, and *Try pages as pictures* when a size can't be reached otherwise, turn each page into a picture with searchable text behind it.
 - **Add new text** anywhere on a page, and **whiteout** any area.
 - **Highlight** (key `H`): drag over text; the color box sets the color.
 - **Draw** (key `D`) freehand with a pen; the color box sets its color and the size box its width.
@@ -30,6 +34,7 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 
 ## Limitations
 
+- Compressing helps most with scans and pictures. A PDF that is mostly text is already small. JPEG 2000, CMYK and fax-encoded pictures are left as they are, unless pages are turned into pictures. PDFs protected with a permissions password can't be compressed.
 - Edited text is saved with the PDF's own font (listed as *(original)* in the font menu) when that font contains every letter of a word. Embedded fonts often hold only the letters the document already used, so a word with a new letter falls back to the closest standard font (Helvetica, Times or Courier). On screen, the editor shows a similar system font.
 - Rotated or vertical text is kept but can't be edited. Scanned PDFs are editable only if they have an OCR text layer; the scanned words you replace are painted over with the page's background color.
 - PDFs protected with a permissions (owner) password are encrypted and can only be viewed (except ticking their own form checkboxes when the file allows form filling); save an unprotected copy (with the author's permission) to edit it.
