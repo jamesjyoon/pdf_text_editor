@@ -124,6 +124,8 @@ body:not(.m-edit):not(.m-page) .ti{pointer-events:none}
 #drop p{margin:6px 0;color:var(--muted)}
 body.drag #drop{border-color:var(--accent);background:var(--accent-weak)}
 footer{background:var(--panel);border-top:1px solid var(--line);padding:5px 12px;font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap}
+#coffee{margin-left:auto;color:var(--accent);font-weight:600;text-decoration:none;white-space:nowrap}
+#coffee:hover{text-decoration:underline}
 #busy{position:fixed;inset:0;background:rgba(255,255,255,.55);display:none;align-items:center;justify-content:center;z-index:100;font-weight:600}
 body.busy #busy{display:flex}
 </style>
@@ -204,6 +206,7 @@ body.busy #busy{display:flex}
 <footer>
   <span id="status">No file loaded</span>
   <span id="hint"></span>
+  <a id="coffee" href="https://buymeacoffee.com/thejamesyox" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a>
 </footer>
 <div id="busy">Working…</div>
 

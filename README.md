@@ -41,6 +41,10 @@ A single-file PDF text editor that runs entirely in your browser. Download `pdf-
 - Text inside embedded forms (XObjects) edited in *Edit line* mode is covered rather than deleted.
 - Very complex drawings (thousands of shapes, such as detailed maps) stay where they are instead of moving with the text.
 
+## Support
+
+If this editor is useful to you, you can [buy me a coffee](https://buymeacoffee.com/thejamesyox) ☕
+
 ## Built with
 
 [PDF.js](https://mozilla.github.io/pdf.js/) 3.11.174 (Apache-2.0), [pdf-lib](https://pdf-lib.js.org/) 1.17.1 (MIT) and [@pdf-lib/fontkit](https://github.com/Hopding/fontkit) 1.1.1 (MIT), inlined into the HTML file.
